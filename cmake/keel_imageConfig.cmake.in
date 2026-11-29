@@ -6,4 +6,8 @@ find_dependency(keel_fft)
 
 include("${CMAKE_CURRENT_LIST_DIR}/keel_imageTargets.cmake")
 
+if(TARGET keel::keel_image AND NOT TARGET keel::image)
+    add_library(keel::image ALIAS keel::keel_image)
+endif()
+
 check_required_components(keel_image)

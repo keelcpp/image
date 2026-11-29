@@ -120,26 +120,8 @@ usize wrap_shift(usize idx, i64 shift, usize dim) noexcept {
 }
 
 void fft2_col_major(ArrayRef<c64> src, MutArrayRef<c64> dst, usize h, usize w,
-                    keel::fft::FftDirection dir, Array<c64>& tmp) {
-    if (h == 1 && w == 1) {
-        dst[0] = src[0];
-        return;
-    }
-    const usize dims[2] = {h, w};
-    if (h == 1) {
-        const auto layout = keel::fft::FftBatchLayout::contiguous(1, w);
-        keel::fft::fft_batch(src, dst, layout, dir);
-        return;
-    }
-    if (w == 1) {
-        const auto layout = keel::fft::FftBatchLayout::contiguous(1, h);
-        keel::fft::fft_batch(src, dst, layout, dir);
-        return;
-    }
-    const auto col_layout = keel::fft::FftBatchLayout::from_col_major(ArrayRef<usize>(dims, 2), 0);
-    const auto row_layout = keel::fft::FftBatchLayout::from_col_major(ArrayRef<usize>(dims, 2), 1);
-    keel::fft::fft_batch(src, tmp.as_mut_ref(), col_layout, dir);
-    keel::fft::fft_batch(tmp.as_ref(), dst, row_layout, dir);
+                    keel::fft::FftDirection dir) noexcept {
+    keel::fft::fft_2d(src, dst, h, w, keel::fft::FftStorageOrder::ColMajor, dir);
 }
 
 } // namespace
@@ -445,10 +427,8 @@ ImageStatus psf_to_otf(ArrayRef<f64> psf_col_major, usize in_h, usize in_w, usiz
             shifted[dst_c * out_h + dst_r] = c64{psf_col_major[c * in_h + r], 0.0};
         }
     }
-    Array<c64> tmp(a);
-    tmp.resize(out_n);
     fft2_col_major(shifted.as_ref(), out_otf_col_major, out_h, out_w,
-                   keel::fft::FftDirection::Forward, tmp);
+                   keel::fft::FftDirection::Forward);
     return ImageStatus::kOk;
 }
 
@@ -464,10 +444,8 @@ ImageStatus otf_to_psf(ArrayRef<c64> otf_col_major, usize in_h, usize in_w, usiz
     const usize in_n = in_h * in_w;
     Array<c64> inv(a);
     inv.resize(in_n);
-    Array<c64> tmp(a);
-    tmp.resize(in_n);
     fft2_col_major(otf_col_major, inv.as_mut_ref(), in_h, in_w,
-                   keel::fft::FftDirection::Inverse, tmp);
+                   keel::fft::FftDirection::Inverse);
 
     // Circular shift by +floor(outsize / 2) and crop top-left out_h x out_w.
     const i64 shift_r = as<i64>(out_h / 2);
@@ -517,41 +495,37 @@ ImageStatus normxcorr2(ArrayRef<f64> templ_col_major, usize th, usize tw,
         return ImageStatus::kOk;
     }
 
-    // 2. Numerator: full 2D convolution of `img` with `rot180(a_cent)` via 2D FFT.
+    // 2. Numerator: full 2D convolution of `img` with `rot180(a_cent)` via 2D RFFT.
     const usize fft_h = next_pow2(out_h);
     const usize fft_w = next_pow2(out_w);
     const usize fft_n = fft_h * fft_w;
-    Array<c64> fa(a);
-    fa.assign(fft_n, c64{0.0, 0.0});
-    Array<c64> fb(a);
-    fb.assign(fft_n, c64{0.0, 0.0});
-    Array<c64> tmp(a);
-    tmp.resize(fft_n);
+    Array<f64> pa(a);
+    pa.assign(fft_n, 0.0);
+    Array<f64> pb(a);
+    pb.assign(fft_n, 0.0);
 
     for (usize c = 0; c < tw; ++c) {
         for (usize r = 0; r < th; ++r) {
-            fa[(tw - 1 - c) * fft_h + (th - 1 - r)] = c64{a_cent[c * th + r], 0.0};
+            pa[(tw - 1 - c) * fft_h + (th - 1 - r)] = a_cent[c * th + r];
         }
     }
     for (usize c = 0; c < iw; ++c) {
         for (usize r = 0; r < ih; ++r) {
-            fb[c * fft_h + r] = c64{img_col_major[c * ih + r], 0.0};
+            pb[c * fft_h + r] = img_col_major[c * ih + r];
         }
     }
 
+    const usize half_n = keel::fft::rfft_2d_complex_count(fft_h, fft_w, keel::fft::FftStorageOrder::ColMajor);
     Array<c64> fa_f(a);
-    fa_f.resize(fft_n);
+    fa_f.resize(half_n);
     Array<c64> fb_f(a);
-    fb_f.resize(fft_n);
-    fft2_col_major(fa.as_ref(), fa_f.as_mut_ref(), fft_h, fft_w,
-                   keel::fft::FftDirection::Forward, tmp);
-    fft2_col_major(fb.as_ref(), fb_f.as_mut_ref(), fft_h, fft_w,
-                   keel::fft::FftDirection::Forward, tmp);
-    for (usize i = 0; i < fft_n; ++i) {
+    fb_f.resize(half_n);
+    keel::fft::rfft_2d(pa.as_ref(), fa_f.as_mut_ref(), fft_h, fft_w, keel::fft::FftStorageOrder::ColMajor);
+    keel::fft::rfft_2d(pb.as_ref(), fb_f.as_mut_ref(), fft_h, fft_w, keel::fft::FftStorageOrder::ColMajor);
+    for (usize i = 0; i < half_n; ++i) {
         fa_f[i] = fa_f[i] * fb_f[i];
     }
-    fft2_col_major(fa_f.as_ref(), fb_f.as_mut_ref(), fft_h, fft_w,
-                   keel::fft::FftDirection::Inverse, tmp);
+    keel::fft::irfft_2d(fa_f.as_ref(), pb.as_mut_ref(), fft_h, fft_w, keel::fft::FftStorageOrder::ColMajor);
 
     // 3. Denominator: exact local sums `sum_b` and `sum_b_sq` via 2D integral images.
     const usize h1 = ih + 1;
@@ -601,7 +575,7 @@ ImageStatus normxcorr2(ArrayRef<f64> templ_col_major, usize th, usize tw,
         for (usize r = 0; r < out_h; ++r) {
             const usize out_idx = c * out_h + r;
             const f64 denom = denoms[out_idx];
-            const f64 num = fb_f[c * fft_h + r].re;
+            const f64 num = pb[c * fft_h + r];
             f64 v = (denom > denom_tol) ? (num / denom) : 0.0;
             if (!is_finite(v)) {
                 v = 0.0;
@@ -737,8 +711,6 @@ ImageStatus deconvwnr_2d(ArrayRef<f64> img_col_major, usize height, usize width,
         return st;
     }
 
-    Array<c64> tmp(a);
-    tmp.resize(plane);
     Array<c64> cbuf(a);
     cbuf.resize(plane);
     Array<c64> fbuf(a);
@@ -753,7 +725,7 @@ ImageStatus deconvwnr_2d(ArrayRef<f64> img_col_major, usize height, usize width,
             cbuf[i] = c64{ncorr_col_major[i], 0.0};
         }
         fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
-                       keel::fft::FftDirection::Forward, tmp);
+                       keel::fft::FftDirection::Forward);
         for (usize i = 0; i < plane; ++i) {
             su[i] = sqrt(fbuf[i].re * fbuf[i].re + fbuf[i].im * fbuf[i].im);
         }
@@ -768,7 +740,7 @@ ImageStatus deconvwnr_2d(ArrayRef<f64> img_col_major, usize height, usize width,
             cbuf[i] = c64{icorr_col_major[i], 0.0};
         }
         fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
-                       keel::fft::FftDirection::Forward, tmp);
+                       keel::fft::FftDirection::Forward);
         for (usize i = 0; i < plane; ++i) {
             sx[i] = sqrt(fbuf[i].re * fbuf[i].re + fbuf[i].im * fbuf[i].im);
         }
@@ -778,7 +750,7 @@ ImageStatus deconvwnr_2d(ArrayRef<f64> img_col_major, usize height, usize width,
         cbuf[i] = c64{img_col_major[i], 0.0};
     }
     fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
-                   keel::fft::FftDirection::Forward, tmp);
+                   keel::fft::FftDirection::Forward);
 
     const f64 sqrt_eps = sqrt(Limits<f64>::kEpsilon);
     for (usize i = 0; i < plane; ++i) {
@@ -796,7 +768,7 @@ ImageStatus deconvwnr_2d(ArrayRef<f64> img_col_major, usize height, usize width,
     }
 
     fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
-                   keel::fft::FftDirection::Inverse, tmp);
+                   keel::fft::FftDirection::Inverse);
     for (usize i = 0; i < plane; ++i) {
         out_col_major[i] = fbuf[i].re;
     }
@@ -894,18 +866,16 @@ ImageStatus edgetaper_2d(ArrayRef<f64> img_col_major, usize height, usize width,
     cbuf.resize(plane);
     Array<c64> fbuf(a);
     fbuf.resize(plane);
-    Array<c64> tmp(a);
-    tmp.resize(plane);
     for (usize i = 0; i < plane; ++i) {
         cbuf[i] = c64{img_col_major[i], 0.0};
     }
     fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
-                   keel::fft::FftDirection::Forward, tmp);
+                   keel::fft::FftDirection::Forward);
     for (usize i = 0; i < plane; ++i) {
         cbuf[i] = fbuf[i] * h_otf[i];
     }
     fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
-                   keel::fft::FftDirection::Inverse, tmp);
+                   keel::fft::FftDirection::Inverse);
 
     for (usize c = 0; c < width; ++c) {
         const f64 one_minus_bc = 1.0 - beta_c[c];
@@ -994,13 +964,11 @@ ImageStatus deconvreg_2d(ArrayRef<f64> img_col_major, usize height, usize width,
     cbuf.resize(plane);
     Array<c64> fi(a);
     fi.resize(plane);
-    Array<c64> tmp(a);
-    tmp.resize(plane);
     for (usize i = 0; i < plane; ++i) {
         cbuf[i] = c64{img_col_major[i], 0.0};
     }
     fft2_col_major(cbuf.as_ref(), fi.as_mut_ref(), height, width,
-                   keel::fft::FftDirection::Forward, tmp);
+                   keel::fft::FftDirection::Forward);
 
     const f64 seps = sqrt(Limits<f64>::kEpsilon);
     f64 lagra = lambda_lo;
@@ -1047,7 +1015,7 @@ ImageStatus deconvreg_2d(ArrayRef<f64> img_col_major, usize height, usize width,
     Array<c64> jc(a);
     jc.resize(plane);
     fft2_col_major(cbuf.as_ref(), jc.as_mut_ref(), height, width,
-                   keel::fft::FftDirection::Inverse, tmp);
+                   keel::fft::FftDirection::Inverse);
     for (usize i = 0; i < plane; ++i) {
         out_col_major[i] = jc[i].re;
     }

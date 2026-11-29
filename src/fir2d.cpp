@@ -17,32 +17,6 @@ void rot90_2(ArrayRef<T> src, usize h, usize w, MutArrayRef<T> dst) noexcept {
 }
 
 template <typename T>
-void fftshift_2d(ArrayRef<T> src, usize h, usize w, MutArrayRef<T> dst) noexcept {
-    const usize hh = (h + 1) / 2;
-    const usize ww = (w + 1) / 2;
-    for (usize c = 0; c < w; ++c) {
-        const usize cs = (c + ww) % w;
-        for (usize r = 0; r < h; ++r) {
-            const usize rs = (r + hh) % h;
-            dst[c * h + r] = src[cs * h + rs];
-        }
-    }
-}
-
-template <typename T>
-void ifftshift_2d(ArrayRef<T> src, usize h, usize w, MutArrayRef<T> dst) noexcept {
-    const usize hh = h / 2;
-    const usize ww = w / 2;
-    for (usize c = 0; c < w; ++c) {
-        const usize cs = (c + ww) % w;
-        for (usize r = 0; r < h; ++r) {
-            const usize rs = (r + hh) % h;
-            dst[c * h + r] = src[cs * h + rs];
-        }
-    }
-}
-
-template <typename T>
 void bilinear_interp_2d(ArrayRef<T> hd, usize hh, usize wh, usize m_out, usize n_out,
                         MutArrayRef<T> out) noexcept {
     const f64 dr_src = 2.0 / as<f64>(hh);
@@ -126,20 +100,13 @@ ImageStatus fsamp2_real(ArrayRef<f64> hd_col_major, usize h, usize w,
         }
     }
 
-    // 2. 2-D inverse FFT (axis 0 then axis 1).
-    Array<c64> tmp(n, c64(0.0, 0.0), alloc);
-    const usize dims[2] = {h, w};
-    const fft::FftBatchLayout lay0 = fft::FftBatchLayout::from_col_major(ArrayRef<usize>(dims, 2), 0);
-    const fft::FftBatchLayout lay1 = fft::FftBatchLayout::from_col_major(ArrayRef<usize>(dims, 2), 1);
-    fft::ifft_batch(shifted.as_ref(), tmp.as_mut_ref(), lay0);
-    fft::ifft_batch(tmp.as_ref(), shifted.as_mut_ref(), lay1);
+    // 2. 2-D inverse FFT -> real part -> fftshift -> rot90(h, 2).
+    fft::ifft_2d_inplace(shifted.as_mut_ref(), h, w, fft::FftStorageOrder::ColMajor);
 
-    // 3. Real part -> fftshift -> rot90(h, 2).
     Array<f64> real_part(n, 0.0, alloc);
     for (usize i = 0; i < n; ++i) real_part[i] = shifted[i].real();
-    Array<f64> h_shifted(n, 0.0, alloc);
-    fftshift_2d(real_part.as_ref(), h, w, h_shifted.as_mut_ref());
-    rot90_2(h_shifted.as_ref(), h, w, out_col_major);
+    fft::fftshift_2d_inplace(real_part.as_mut_ref(), h, w, fft::FftStorageOrder::ColMajor);
+    rot90_2(real_part.as_ref(), h, w, out_col_major);
     return ImageStatus::kOk;
 }
 
@@ -152,18 +119,10 @@ ImageStatus fsamp2_complex(ArrayRef<c64> hd_col_major, usize h, usize w,
     }
 
     Array<c64> shifted(n, c64(0.0, 0.0), alloc);
-    ifftshift_2d(hd_col_major, h, w, shifted.as_mut_ref());
-
-    Array<c64> tmp(n, c64(0.0, 0.0), alloc);
-    const usize dims[2] = {h, w};
-    const fft::FftBatchLayout lay0 = fft::FftBatchLayout::from_col_major(ArrayRef<usize>(dims, 2), 0);
-    const fft::FftBatchLayout lay1 = fft::FftBatchLayout::from_col_major(ArrayRef<usize>(dims, 2), 1);
-    fft::ifft_batch(shifted.as_ref(), tmp.as_mut_ref(), lay0);
-    fft::ifft_batch(tmp.as_ref(), shifted.as_mut_ref(), lay1);
-
-    Array<c64> h_shifted(n, c64(0.0, 0.0), alloc);
-    fftshift_2d(shifted.as_ref(), h, w, h_shifted.as_mut_ref());
-    rot90_2(h_shifted.as_ref(), h, w, out_col_major);
+    fft::ifftshift_2d(hd_col_major, shifted.as_mut_ref(), h, w, fft::FftStorageOrder::ColMajor);
+    fft::ifft_2d_inplace(shifted.as_mut_ref(), h, w, fft::FftStorageOrder::ColMajor);
+    fft::fftshift_2d_inplace(shifted.as_mut_ref(), h, w, fft::FftStorageOrder::ColMajor);
+    rot90_2(shifted.as_ref(), h, w, out_col_major);
     return ImageStatus::kOk;
 }
 
