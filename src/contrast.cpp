@@ -75,7 +75,7 @@ f64 map_probability(f64 p, ClaheDistribution dist, f64 alpha, f64 out_min, f64 o
     const f64 span = out_max - out_min;
     constexpr f64 kEps = Limits<f64>::kEpsilon;
     switch (dist) {
-        case ClaheDistribution::kRayleigh: {
+        case ClaheDistribution::Rayleigh: {
             const f64 hconst = 2.0 * alpha * alpha;
             const f64 vmax = 1.0 - exp(-1.0 / hconst);
             f64 val = vmax * p;
@@ -83,14 +83,14 @@ f64 map_probability(f64 p, ClaheDistribution dist, f64 alpha, f64 out_min, f64 o
             const f64 temp = sqrt(-hconst * log(1.0 - val));
             return min(out_min + temp * span, out_max);
         }
-        case ClaheDistribution::kExponential: {
+        case ClaheDistribution::Exponential: {
             const f64 vmax = 1.0 - exp(-alpha);
             f64 val = vmax * p;
             if (val >= 1.0) val = 1.0 - kEps;
             const f64 temp = -(1.0 / alpha) * log(1.0 - val);
             return min(out_min + temp * span, out_max);
         }
-        case ClaheDistribution::kUniform:
+        case ClaheDistribution::Uniform:
         default:
             return min(out_min + p * span, out_max);
     }
@@ -107,15 +107,17 @@ inline i32 level_of_unit(f64 u, i32 bins) noexcept {
 
 } // namespace
 
-ImageStatus gaussian_filter_2d(ArrayRef<f64> in_col_major, usize height, usize width, f64 sigma,
-                               i32 filter_size, bool symmetric_pad, MutArrayRef<f64> out_col_major,
-                               Allocator* alloc) {
-    const usize n = height * width;
-    if (in_col_major.size() != n || out_col_major.size() != n) {
-        return ImageStatus::kInvalidArgument;
+Error gaussian_filter_2d(MatRef<f64> in, f64 sigma, i32 filter_size, bool symmetric_pad,
+                         MutMatRef<f64> out, Allocator* alloc) {
+    if (in.empty() || out.rows() != in.rows() || out.cols() != in.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (height == 0 || width == 0) return ImageStatus::kOk;
-    if (!is_finite(sigma) || sigma > 1e6) return ImageStatus::kInvalidArgument;
+    const usize height = in.rows();
+    const usize width = in.cols();
+    const usize n = in.size();
+    const f64* in_col_major = in.data();
+    f64* out_col_major = out.data();
+    if (!is_finite(sigma) || sigma > 1e6) return Error{ErrorCode::InvalidArgument, 0};
     if (filter_size <= 0) {
         filter_size = (sigma > 0.0) ? (2 * as<i32>(ceil(2.0 * sigma)) + 1) : 3;
         if (filter_size < 3) filter_size = 3;
@@ -123,7 +125,7 @@ ImageStatus gaussian_filter_2d(ArrayRef<f64> in_col_major, usize height, usize w
     if ((filter_size % 2) == 0) filter_size += 1;
     if (!(sigma > 0.0)) {
         for (usize i = 0; i < n; ++i) out_col_major[i] = in_col_major[i];
-        return ImageStatus::kOk;
+        return Error::ok();
     }
 
     const i32 half = (filter_size - 1) / 2;
@@ -171,16 +173,18 @@ ImageStatus gaussian_filter_2d(ArrayRef<f64> in_col_major, usize height, usize w
             out_col_major[col_off + as<usize>(r)] = acc;
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus stretchlim_unit(ArrayRef<f64> unit_planar, usize plane_len, usize channels, i32 nbins,
-                            f64 low_tol, f64 high_tol, MutArrayRef<f64> out_lo_hi,
-                            Allocator* alloc) {
-    if (plane_len == 0 || channels == 0 || nbins < 2 ||
-        unit_planar.size() != plane_len * channels || out_lo_hi.size() != 2 * channels) {
-        return ImageStatus::kInvalidArgument;
+Error stretchlim_unit(VolRef<f64> unit_planar_vol, i32 nbins, f64 low_tol, f64 high_tol,
+                      MutArrayRef<f64> out_lo_hi, Allocator* alloc) {
+    if (unit_planar_vol.empty() || nbins < 2 ||
+        out_lo_hi.size() != 2 * unit_planar_vol.extent(2)) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
+    const usize plane_len = unit_planar_vol.extent(0) * unit_planar_vol.extent(1);
+    const usize channels = unit_planar_vol.extent(2);
+    const f64* unit_planar = unit_planar_vol.data();
     if (low_tol < 0.0) low_tol = 0.01;
     if (high_tol > 1.0 || high_tol <= low_tol) high_tol = 0.99;
 
@@ -215,12 +219,12 @@ ImageStatus stretchlim_unit(ArrayRef<f64> unit_planar, usize plane_len, usize ch
         out_lo_hi[ch * 2 + 0] = as<f64>(low) / as<f64>(nbins - 1);
         out_lo_hi[ch * 2 + 1] = as<f64>(high) / as<f64>(nbins - 1);
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus imadjust_unit(ArrayRef<f64> unit_in, f64 low_in, f64 high_in, f64 low_out,
-                          f64 high_out, f64 gamma, MutArrayRef<f64> unit_out) noexcept {
-    if (unit_in.size() != unit_out.size()) return ImageStatus::kInvalidArgument;
+Error imadjust_unit(ArrayRef<f64> unit_in, f64 low_in, f64 high_in, f64 low_out,
+                    f64 high_out, f64 gamma, MutArrayRef<f64> unit_out) noexcept {
+    if (unit_in.size() != unit_out.size()) return Error{ErrorCode::InvalidArgument, 0};
     if (is_nan(low_out)) low_out = 0.0;
     if (is_nan(high_out)) high_out = 1.0;
     if (!is_finite(gamma) || gamma <= 0.0) gamma = 1.0;
@@ -232,16 +236,16 @@ ImageStatus imadjust_unit(ArrayRef<f64> unit_in, f64 low_in, f64 high_in, f64 lo
         const f64 t = clamp((unit_in[i] - low_in) * inv_range, 0.0, 1.0);
         unit_out[i] = pow(t, gamma) * out_span + low_out;
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus histeq_unit(ArrayRef<f64> unit_in, i32 nbins, MutArrayRef<f64> unit_out,
-                        Allocator* alloc) {
-    if (unit_in.size() != unit_out.size()) return ImageStatus::kInvalidArgument;
+Error histeq_unit(ArrayRef<f64> unit_in, i32 nbins, MutArrayRef<f64> unit_out,
+                  Allocator* alloc) {
+    if (unit_in.size() != unit_out.size()) return Error{ErrorCode::InvalidArgument, 0};
     if (nbins <= 0) nbins = 64;
     if (nbins < 2) nbins = 2;
     const usize n = unit_in.size();
-    if (n == 0) return ImageStatus::kOk;
+    if (n == 0) return Error::ok();
 
     Array<f64> counts(as<usize>(nbins), 0.0, alloc);
     f64 total = 0.0;
@@ -253,7 +257,7 @@ ImageStatus histeq_unit(ArrayRef<f64> unit_in, i32 nbins, MutArrayRef<f64> unit_
     }
     if (total <= 0.0) {
         for (usize i = 0; i < n; ++i) unit_out[i] = unit_in[i];
-        return ImageStatus::kOk;
+        return Error::ok();
     }
 
     Array<f64> cdf(as<usize>(nbins), 0.0, alloc);
@@ -265,23 +269,34 @@ ImageStatus histeq_unit(ArrayRef<f64> unit_in, i32 nbins, MutArrayRef<f64> unit_
     for (usize i = 0; i < n; ++i) {
         unit_out[i] = is_nan(unit_in[i]) ? kNaN : cdf[as<usize>(level_of_unit(unit_in[i], nbins))];
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus clahe_2d(ArrayRef<f64> img_col_major, usize height, usize width, i32 num_tiles_r,
-                     i32 num_tiles_c, f64 clip_limit, i32 nbins, ClaheDistribution dist, f64 alpha,
-                     f64 class_lo, f64 class_hi, bool range_original,
-                     MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    if (height == 0 || width == 0 || img_col_major.size() != height * width ||
-        out_col_major.size() != height * width) {
-        return ImageStatus::kInvalidArgument;
+Error clahe_2d(MatRef<f64> img_mat, const ClaheOptions& opts, MutMatRef<f64> out,
+               Allocator* alloc) {
+    if (img_mat.empty() || out.rows() != img_mat.rows() || out.cols() != img_mat.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
+    const usize height = img_mat.rows();
+    const usize width = img_mat.cols();
+    const f64* img_col_major = img_mat.data();
+    f64* out_col_major = out.data();
+    const i32 num_tiles_r = opts.num_tiles_r;
+    const i32 num_tiles_c = opts.num_tiles_c;
+    const f64 clip_limit = opts.clip_limit;
+    const i32 nbins = opts.nbins;
+    const ClaheDistribution dist = opts.distribution;
+    const f64 alpha = opts.alpha;
+    const f64 class_lo = opts.class_lo;
+    const f64 class_hi = opts.class_hi;
+    const bool range_original = opts.range_original;
+
     if (num_tiles_r < 2 || num_tiles_c < 2 || nbins < 2 || !is_finite(clip_limit) ||
         !(clip_limit >= 0.0 && clip_limit <= 1.0) || !is_finite(class_lo) || !is_finite(class_hi)) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (dist != ClaheDistribution::kUniform && (!is_finite(alpha) || !(alpha > 0.0))) {
-        return ImageStatus::kInvalidArgument;
+    if (dist != ClaheDistribution::Uniform && (!is_finite(alpha) || !(alpha > 0.0))) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
 
     f64 in_min = class_lo;
@@ -446,14 +461,13 @@ ImageStatus clahe_2d(ArrayRef<f64> img_col_major, usize height, usize width, i32
             out_col_major[c * height + r] = clamp(out_pad[c * hp + r], lo, hi);
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus multithresh_otsu(ArrayRef<f64> data, i32 num_levels, bool integer_scale,
-                             MutArrayRef<f64> out_thresh, f64& out_effectiveness,
-                             Allocator* alloc) {
+Result<f64> multithresh_otsu(ArrayRef<f64> data, i32 num_levels, bool integer_scale,
+                             MutArrayRef<f64> out_thresh, Allocator* alloc) {
     if (num_levels < 1 || num_levels > 5 || out_thresh.size() != as<usize>(num_levels)) {
-        return ImageStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
 
     constexpr i32 kBins = 256;
@@ -500,8 +514,7 @@ ImageStatus multithresh_otsu(ArrayRef<f64> data, i32 num_levels, bool integer_sc
 
     if (total <= 0.0 || max_a == min_a) {
         for (i32 k = 0; k < num_levels; ++k) out_thresh[as<usize>(k)] = min_a;
-        out_effectiveness = 0.0;
-        return ImageStatus::kOk;
+        return 0.0;
     }
 
     f64 omega[kBins]{};
@@ -634,18 +647,17 @@ ImageStatus multithresh_otsu(ArrayRef<f64> data, i32 num_levels, bool integer_sc
         const f64 d = as<f64>(j + 1) - mu_t;
         denom += p * d * d;
     }
-    out_effectiveness = (denom > 0.0 && is_finite(best_var)) ? (best_var / denom) : 0.0;
-    return ImageStatus::kOk;
+    return (denom > 0.0 && is_finite(best_var)) ? (best_var / denom) : 0.0;
 }
 
-ImageStatus imhistmatch_unit(ArrayRef<f64> in_unit, ArrayRef<f64> ref_unit, i32 npts, i32 nbins,
-                             MutArrayRef<f64> out_unit, MutArrayRef<f64> out_hgram,
-                             Allocator* alloc) {
+Error imhistmatch_unit(ArrayRef<f64> in_unit, ArrayRef<f64> ref_unit, i32 npts, i32 nbins,
+                       MutArrayRef<f64> out_unit, MutArrayRef<f64> out_hgram,
+                       Allocator* alloc) {
     if (nbins <= 0) nbins = 64;
     if (nbins < 2) nbins = 2;
-    if (npts < 2 || in_unit.size() != out_unit.size()) return ImageStatus::kInvalidArgument;
+    if (npts < 2 || in_unit.size() != out_unit.size()) return Error{ErrorCode::InvalidArgument, 0};
     if (!out_hgram.empty() && out_hgram.size() != as<usize>(nbins)) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
 
     const usize ni = in_unit.size();
@@ -654,7 +666,7 @@ ImageStatus imhistmatch_unit(ArrayRef<f64> in_unit, ArrayRef<f64> ref_unit, i32 
         if (!out_hgram.empty()) {
             for (i32 b = 0; b < nbins; ++b) out_hgram[as<usize>(b)] = 0.0;
         }
-        return ImageStatus::kOk;
+        return Error::ok();
     }
 
     Array<f64> hgram(as<usize>(nbins), 0.0, alloc);
@@ -714,18 +726,19 @@ ImageStatus imhistmatch_unit(ArrayRef<f64> in_unit, ArrayRef<f64> ref_unit, i32 
     for (usize i = 0; i < ni; ++i) {
         out_unit[i] = T[as<usize>(level_of_unit(in_unit[i], npts))];
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus adaptthresh_2d(ArrayRef<f64> unit_col_major, usize height, usize width,
-                           f64 sensitivity, i32 neighborhood, bool gaussian,
-                           MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    const usize n = height * width;
-    if (unit_col_major.size() != n || out_col_major.size() != n) {
-        return ImageStatus::kInvalidArgument;
+Error adaptthresh_2d(MatRef<f64> unit_img, f64 sensitivity, i32 neighborhood, bool gaussian,
+                     MutMatRef<f64> out, Allocator* alloc) {
+    if (unit_img.empty() || out.rows() != unit_img.rows() || out.cols() != unit_img.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (!(sensitivity >= 0.0 && sensitivity <= 1.0)) return ImageStatus::kInvalidArgument;
-    if (height == 0 || width == 0) return ImageStatus::kOk;
+    if (!(sensitivity >= 0.0 && sensitivity <= 1.0)) return Error{ErrorCode::InvalidArgument, 0};
+    const usize height = unit_img.rows();
+    const usize width = unit_img.cols();
+    const usize n = unit_img.size();
+    f64* out_col_major = out.data();
 
     if (neighborhood <= 0) {
         const i32 dim = as<i32>(min(height, width));
@@ -734,49 +747,51 @@ ImageStatus adaptthresh_2d(ArrayRef<f64> unit_col_major, usize height, usize wid
     if ((neighborhood & 1) == 0) neighborhood += 1;
 
     Array<f64> local_stat(n, 0.0, alloc);
+    MutMatRef<f64> ls_mat(local_stat.as_mut_ref(), height, width);
     if (gaussian) {
         const f64 sigma = as<f64>(neighborhood) / 6.0;
-        (void)gaussian_filter_2d(unit_col_major, height, width, sigma, neighborhood, false,
-                                 local_stat.as_mut_ref(), alloc);
+        (void)gaussian_filter_2d(unit_img, sigma, neighborhood, false, ls_mat, alloc);
     } else {
-        (void)box_filter_2d_replicate(unit_col_major, height, width, neighborhood,
-                                      local_stat.as_mut_ref(), alloc);
+        (void)box_filter_2d_replicate(unit_img, neighborhood, ls_mat, alloc);
     }
 
     const f64 scale = 1.6 - sensitivity;
     for (usize i = 0; i < n; ++i) {
         out_col_major[i] = clamp(local_stat[i] * scale, 0.0, 1.0);
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus flatfield_2d(ArrayRef<f64> unit_planar_col_major, usize height, usize width,
-                         usize pages, f64 sigma, ArrayRef<u8> mask_col_major,
-                         MutArrayRef<f64> out_planar_col_major, Allocator* alloc) {
+Error flatfield_2d(VolRef<f64> unit_planar, f64 sigma, MatRef<u8> mask, MutVolRef<f64> out_planar,
+                   Allocator* alloc) {
+    if (unit_planar.empty() || out_planar.extent(0) != unit_planar.extent(0) ||
+        out_planar.extent(1) != unit_planar.extent(1) ||
+        out_planar.extent(2) != unit_planar.extent(2)) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    const usize height = unit_planar.extent(0);
+    const usize width = unit_planar.extent(1);
+    const usize pages = unit_planar.extent(2);
     const usize plane = height * width;
-    const usize total = plane * pages;
-    if (unit_planar_col_major.size() != total || out_planar_col_major.size() != total) {
-        return ImageStatus::kInvalidArgument;
+    if (!mask.empty() && (mask.rows() != height || mask.cols() != width)) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (!mask_col_major.empty() && mask_col_major.size() != plane) {
-        return ImageStatus::kInvalidArgument;
-    }
-    if (plane == 0 || pages == 0) return ImageStatus::kOk;
     if (!is_finite(sigma) || !(sigma > 0.0) || sigma > 1e6) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
 
     i32 filter_size = 2 * as<i32>(ceil(2.0 * sigma)) + 1;
     if (filter_size < 3) filter_size = 3;
 
-    const bool have_mask = !mask_col_major.empty();
+    const bool have_mask = !mask.empty();
+    const u8* mask_col_major = mask.data();
     Array<f64> blurred(plane, 0.0, alloc);
     constexpr f64 kEps = 1e-12;
 
     for (usize p = 0; p < pages; ++p) {
-        const ArrayRef<f64> ap(unit_planar_col_major.data() + p * plane, plane);
-        (void)gaussian_filter_2d(ap, height, width, sigma, filter_size, true, blurred.as_mut_ref(),
-                                 alloc);
+        const ArrayRef<f64> ap(unit_planar.data() + p * plane, plane);
+        (void)gaussian_filter_2d(MatRef<f64>(ap, height, width), sigma, filter_size, true,
+                                 MutMatRef<f64>(blurred.as_mut_ref(), height, width), alloc);
 
         f64 mean_a = 0.0;
         if (have_mask) {
@@ -795,22 +810,26 @@ ImageStatus flatfield_2d(ArrayRef<f64> unit_planar_col_major, usize height, usiz
             mean_a = acc / as<f64>(plane);
         }
 
-        f64* op = out_planar_col_major.data() + p * plane;
+        f64* op = out_planar.data() + p * plane;
         for (usize i = 0; i < plane; ++i) {
             const f64 f = blurred[i];
             op[i] = (f > kEps) ? (ap[i] * mean_a / f) : ap[i];
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus wcodemat(ArrayRef<f64> x_col_major, usize height, usize width, usize pages, i32 nb,
-                     WcodematMode mode, bool absol, MutArrayRef<f64> out_col_major) noexcept {
-    const usize n = height * width * pages;
-    if (nb < 1 || x_col_major.size() != n || out_col_major.size() != n) {
-        return ImageStatus::kInvalidArgument;
+Error wcodemat(VolRef<f64> x, i32 nb, WcodematMode mode, bool absol, MutVolRef<f64> out) noexcept {
+    if (nb < 1 || x.empty() || out.extent(0) != x.extent(0) || out.extent(1) != x.extent(1) ||
+        out.extent(2) != x.extent(2)) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (n == 0) return ImageStatus::kOk;
+    const usize height = x.extent(0);
+    const usize width = x.extent(1);
+    const usize pages = x.extent(2);
+    const usize n = x.size();
+    const f64* x_col_major = x.data();
+    f64* out_col_major = out.data();
 
     auto vget = [&](usize i) noexcept -> f64 {
         const f64 v = x_col_major[i];
@@ -823,7 +842,7 @@ ImageStatus wcodemat(ArrayRef<f64> x_col_major, usize height, usize width, usize
         return clamp(y, 1.0, as<f64>(nb));
     };
 
-    if (mode == WcodematMode::kMat) {
+    if (mode == WcodematMode::Mat) {
         f64 mn = Limits<f64>::infinity();
         f64 mx = -Limits<f64>::infinity();
         for (usize i = 0; i < n; ++i) {
@@ -832,7 +851,7 @@ ImageStatus wcodemat(ArrayRef<f64> x_col_major, usize height, usize width, usize
             if (v > mx) mx = v;
         }
         for (usize i = 0; i < n; ++i) out_col_major[i] = encode(vget(i), mn, mx);
-    } else if (mode == WcodematMode::kRow) {
+    } else if (mode == WcodematMode::Row) {
         const usize plane = height * width;
         for (usize p = 0; p < pages; ++p) {
             const usize poff = p * plane;
@@ -869,7 +888,7 @@ ImageStatus wcodemat(ArrayRef<f64> x_col_major, usize height, usize width, usize
             }
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
 f64 shannon_entropy(ArrayRef<f64> hist_counts) noexcept {

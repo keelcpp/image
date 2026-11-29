@@ -76,15 +76,15 @@ inline void mat3_mul(const f64 a[9], const f64 b[9], f64 out[9]) noexcept {
 
 inline f64 gamma_decode(f64 v, RgbColorSpace cs) noexcept {
     switch (cs) {
-        case RgbColorSpace::kSrgb:
+        case RgbColorSpace::Srgb:
             if (v <= 0.04045) return v / 12.92;
             return keel::pow((v + 0.055) / 1.055, 2.4);
-        case RgbColorSpace::kAdobeRgb1998:
+        case RgbColorSpace::AdobeRgb1998:
             return keel::pow(v < 0.0 ? 0.0 : v, 2.19921875);
-        case RgbColorSpace::kProPhotoRgb:
+        case RgbColorSpace::ProPhotoRgb:
             if (v < 16.0 / 512.0) return v / 16.0;
             return keel::pow(v, 1.8);
-        case RgbColorSpace::kLinearRgb:
+        case RgbColorSpace::LinearRgb:
             return v;
     }
     return v;
@@ -92,15 +92,15 @@ inline f64 gamma_decode(f64 v, RgbColorSpace cs) noexcept {
 
 inline f64 gamma_encode(f64 v, RgbColorSpace cs) noexcept {
     switch (cs) {
-        case RgbColorSpace::kSrgb:
+        case RgbColorSpace::Srgb:
             if (v <= 0.0031308) return v * 12.92;
             return 1.055 * keel::pow(v < 0.0 ? 0.0 : v, 1.0 / 2.4) - 0.055;
-        case RgbColorSpace::kAdobeRgb1998:
+        case RgbColorSpace::AdobeRgb1998:
             return keel::pow(v < 0.0 ? 0.0 : v, 1.0 / 2.19921875);
-        case RgbColorSpace::kProPhotoRgb:
+        case RgbColorSpace::ProPhotoRgb:
             if (v < 1.0 / 512.0) return v * 16.0;
             return keel::pow(v < 0.0 ? 0.0 : v, 1.0 / 1.8);
-        case RgbColorSpace::kLinearRgb:
+        case RgbColorSpace::LinearRgb:
             return v;
     }
     return v;
@@ -108,10 +108,10 @@ inline f64 gamma_encode(f64 v, RgbColorSpace cs) noexcept {
 
 inline const f64* cs_to_xyz_matrix(RgbColorSpace cs) noexcept {
     switch (cs) {
-        case RgbColorSpace::kSrgb:
-        case RgbColorSpace::kLinearRgb: return kMsRGBD65;
-        case RgbColorSpace::kAdobeRgb1998: return kMAdobeD65;
-        case RgbColorSpace::kProPhotoRgb: return kMProPhotoD50;
+        case RgbColorSpace::Srgb:
+        case RgbColorSpace::LinearRgb: return kMsRGBD65;
+        case RgbColorSpace::AdobeRgb1998: return kMAdobeD65;
+        case RgbColorSpace::ProPhotoRgb: return kMProPhotoD50;
     }
     return kMsRGBD65;
 }
@@ -146,7 +146,7 @@ void rgb_to_xyz_d65(const f64 rgb[3], RgbColorSpace cs, f64 xyz[3]) noexcept {
     };
     f64 xyz_native[3]{};
     mat3_mul_vec3(cs_to_xyz_matrix(cs), lin, xyz_native);
-    if (cs == RgbColorSpace::kProPhotoRgb) {
+    if (cs == RgbColorSpace::ProPhotoRgb) {
         f64 m_adapt[9]{};
         make_adapt(kD50, kD65, kMBradford, m_adapt);
         mat3_mul_vec3(m_adapt, xyz_native, xyz);
@@ -159,7 +159,7 @@ void rgb_to_xyz_d65(const f64 rgb[3], RgbColorSpace cs, f64 xyz[3]) noexcept {
 
 void xyz_d65_to_rgb(const f64 xyz_d65[3], RgbColorSpace cs, f64 rgb[3]) noexcept {
     f64 xyz_native[3]{};
-    if (cs == RgbColorSpace::kProPhotoRgb) {
+    if (cs == RgbColorSpace::ProPhotoRgb) {
         f64 m_adapt[9]{};
         make_adapt(kD65, kD50, kMBradford, m_adapt);
         mat3_mul_vec3(m_adapt, xyz_d65, xyz_native);
@@ -179,22 +179,22 @@ void xyz_d65_to_rgb(const f64 xyz_d65[3], RgbColorSpace cs, f64 rgb[3]) noexcept
 
 } // namespace
 
-ImageStatus chromadapt_planar(ArrayRef<f64> in_r, ArrayRef<f64> in_g, ArrayRef<f64> in_b,
-                              Color3 illuminant_rgb01, ChromAdaptMethod method,
-                              RgbColorSpace color_space, MutArrayRef<f64> out_r,
-                              MutArrayRef<f64> out_g, MutArrayRef<f64> out_b) noexcept {
+Error chromadapt_planar(ArrayRef<f64> in_r, ArrayRef<f64> in_g, ArrayRef<f64> in_b,
+                        Color3 illuminant_rgb01, ChromAdaptMethod method,
+                        RgbColorSpace color_space, MutArrayRef<f64> out_r, MutArrayRef<f64> out_g,
+                        MutArrayRef<f64> out_b) noexcept {
     const usize n = in_r.size();
     if (n == 0u || in_g.size() != n || in_b.size() != n || out_r.size() < n || out_g.size() < n ||
         out_b.size() < n) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     if (!keel::is_finite(illuminant_rgb01.c0) || !keel::is_finite(illuminant_rgb01.c1) ||
         !keel::is_finite(illuminant_rgb01.c2) || illuminant_rgb01.c0 < 0.0 ||
         illuminant_rgb01.c1 < 0.0 || illuminant_rgb01.c2 < 0.0) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     if (illuminant_rgb01.c0 == 0.0 && illuminant_rgb01.c1 == 0.0 && illuminant_rgb01.c2 == 0.0) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
 
     const f64 ill_rgb[3] = {illuminant_rgb01.c0, illuminant_rgb01.c1, illuminant_rgb01.c2};
@@ -208,7 +208,7 @@ ImageStatus chromadapt_planar(ArrayRef<f64> in_r, ArrayRef<f64> in_g, ArrayRef<f
     ill_xyz[1] /= y_val;
     ill_xyz[2] /= y_val;
 
-    if (method == ChromAdaptMethod::kSimple) {
+    if (method == ChromAdaptMethod::Simple) {
         f64 ill_norm[3]{};
         xyz_d65_to_rgb(ill_xyz, color_space, ill_norm);
         for (i32 k = 0; k < 3; ++k) {
@@ -220,12 +220,11 @@ ImageStatus chromadapt_planar(ArrayRef<f64> in_r, ArrayRef<f64> in_g, ArrayRef<f
             out_g[i] = in_g[i] / ill_norm[1];
             out_b[i] = in_b[i] / ill_norm[2];
         }
-        return ImageStatus::kOk;
+        return Error::ok();
     }
 
-    // Precompute combined linear-RGB -> linear-RGB 3x3 matrix for speed while staying exact.
     f64 m_adapt[9]{};
-    const f64* lms_mat = (method == ChromAdaptMethod::kBradford) ? kMBradford : kMVonKries;
+    const f64* lms_mat = (method == ChromAdaptMethod::Bradford) ? kMBradford : kMVonKries;
     make_adapt(ill_xyz, kD65, lms_mat, m_adapt);
 
     f64 m_to_d65[9]{};
@@ -234,7 +233,7 @@ ImageStatus chromadapt_planar(ArrayRef<f64> in_r, ArrayRef<f64> in_g, ArrayRef<f
     f64 m_cs_inv[9]{};
     mat3_inv(m_cs, m_cs_inv);
 
-    if (color_space == RgbColorSpace::kProPhotoRgb) {
+    if (color_space == RgbColorSpace::ProPhotoRgb) {
         f64 m_50_65[9]{};
         f64 m_65_50[9]{};
         make_adapt(kD50, kD65, kMBradford, m_50_65);
@@ -264,7 +263,7 @@ ImageStatus chromadapt_planar(ArrayRef<f64> in_r, ArrayRef<f64> in_g, ArrayRef<f
         out_g[i] = gamma_encode(lin_out[1], color_space);
         out_b[i] = gamma_encode(lin_out[2], color_space);
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
 } // namespace keel::image

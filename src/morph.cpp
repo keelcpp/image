@@ -41,24 +41,25 @@ void minksum_periodic(GridPtSet& pts, i32 vr, i32 vc, i32 rp, Allocator* alloc) 
     pts = move(out);
 }
 
-ImageStatus strel_disk_euclidean(f64 r, StrelMask& out, Allocator* alloc) {
+Result<StrelMask> strel_disk_euclidean(f64 r, Allocator* alloc) {
     const i32 rad = as<i32>(ceil(r));
     const i32 n = 2 * rad + 1;
     const usize nu = as<usize>(n);
+    StrelMask out;
     out.rows = nu;
     out.cols = nu;
-    out.mask_col_major = Array<u8>(nu * nu, u8{0}, alloc);
+    out.mask = Array<u8>(nu * nu, u8{0}, alloc);
     const f64 r2 = r * r;
     for (i32 c = 0; c < n; ++c) {
         const f64 dx = as<f64>(c - rad);
         for (i32 r_idx = 0; r_idx < n; ++r_idx) {
             const f64 dy = as<f64>(r_idx - rad);
             if (dy * dy + dx * dx <= r2) {
-                out.mask_col_major[as<usize>(c) * nu + as<usize>(r_idx)] = 1;
+                out.mask[as<usize>(c) * nu + as<usize>(r_idx)] = 1;
             }
         }
     }
-    return ImageStatus::kOk;
+    return out;
 }
 
 template <bool IsErode>
@@ -128,17 +129,20 @@ bool van_herk_eligible(ArrayRef<u8> se_col_major, i32 se_h, i32 se_w, i32 half_r
 }
 
 template <bool IsErode>
-ImageStatus morph_flat_u8_impl(ArrayRef<u8> src_col_major, usize height, usize width,
-                               ArrayRef<u8> se_col_major, usize se_h, usize se_w,
-                               MutArrayRef<u8> dst_col_major, Allocator* alloc) {
-    const usize n = height * width;
-    if (src_col_major.size() < n || dst_col_major.size() < n ||
-        se_col_major.size() < se_h * se_w) {
-        return ImageStatus::kInvalidArgument;
+Error morph_flat_u8_impl(MatRef<u8> src_mat, MatRef<u8> se_mat, MutMatRef<u8> dst_mat,
+                         Allocator* alloc) {
+    if (src_mat.empty() || se_mat.empty() || dst_mat.rows() != src_mat.rows() ||
+        dst_mat.cols() != src_mat.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (n == 0) {
-        return ImageStatus::kOk;
-    }
+    const usize height = src_mat.rows();
+    const usize width = src_mat.cols();
+    const usize se_h = se_mat.rows();
+    const usize se_w = se_mat.cols();
+    const usize n = src_mat.size();
+    const ArrayRef<u8> src_col_major(src_mat.data(), n);
+    const ArrayRef<u8> se_col_major(se_mat.data(), se_mat.size());
+    MutArrayRef<u8> dst_col_major(dst_mat.data(), n);
 
     const i32 h = as<i32>(height);
     const i32 w = as<i32>(width);
@@ -239,7 +243,7 @@ ImageStatus morph_flat_u8_impl(ArrayRef<u8> src_col_major, usize height, usize w
                 }
             }
         }
-        return ImageStatus::kOk;
+        return Error::ok();
     }
 
     struct Off {
@@ -269,7 +273,7 @@ ImageStatus morph_flat_u8_impl(ArrayRef<u8> src_col_major, usize height, usize w
         for (usize i = 0; i < n; ++i) {
             dst[i] = 0;
         }
-        return ImageStatus::kOk;
+        return Error::ok();
     }
 
     const i32 ir0 = max(0, -dr_min);
@@ -330,21 +334,22 @@ ImageStatus morph_flat_u8_impl(ArrayRef<u8> src_col_major, usize height, usize w
             dst[as<usize>(oc) * height + as<usize>(orow)] = as<u8>(covered ? best : 0);
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
 template <bool IsErode>
-ImageStatus morph_flat_f64_impl(ArrayRef<f64> src_col_major, usize height, usize width,
-                                ArrayRef<u8> se_col_major, usize se_h, usize se_w,
-                                MutArrayRef<f64> dst_col_major) noexcept {
-    const usize n = height * width;
-    if (src_col_major.size() < n || dst_col_major.size() < n ||
-        se_col_major.size() < se_h * se_w) {
-        return ImageStatus::kInvalidArgument;
+Error morph_flat_f64_impl(MatRef<f64> src_mat, MatRef<u8> se_mat, MutMatRef<f64> dst_mat) noexcept {
+    if (src_mat.empty() || se_mat.empty() || dst_mat.rows() != src_mat.rows() ||
+        dst_mat.cols() != src_mat.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (n == 0) {
-        return ImageStatus::kOk;
-    }
+    const usize height = src_mat.rows();
+    const usize width = src_mat.cols();
+    const usize se_h = se_mat.rows();
+    const usize se_w = se_mat.cols();
+    const ArrayRef<f64> src_col_major(src_mat.data(), src_mat.size());
+    const ArrayRef<u8> se_col_major(se_mat.data(), se_mat.size());
+    MutArrayRef<f64> dst_col_major(dst_mat.data(), dst_mat.size());
 
     const i32 h = as<i32>(height);
     const i32 w = as<i32>(width);
@@ -395,7 +400,7 @@ ImageStatus morph_flat_f64_impl(ArrayRef<f64> src_col_major, usize height, usize
                 covered ? best : (any_nan ? qnan : 0.0);
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
 using Lut512 = StaticArray<u8, 512>;
@@ -620,19 +625,19 @@ bool run_bwmorph_pass(BwmorphOp op, u8* bw, usize rows, usize cols, u8* tmp, All
     const usize n = rows * cols;
     const Lut512* single = nullptr;
     switch (op) {
-        case BwmorphOp::kDilate: single = &detail::lutdilate; break;
-        case BwmorphOp::kErode: single = &detail::luterode; break;
-        case BwmorphOp::kBridge: single = &detail::lutbridge; break;
-        case BwmorphOp::kClean: single = &detail::lutclean; break;
-        case BwmorphOp::kDiag: single = &detail::lutdiag; break;
-        case BwmorphOp::kEndpoints: single = &detail::lutendpoints; break;
-        case BwmorphOp::kFatten: single = &detail::lutfatten; break;
-        case BwmorphOp::kFill: single = &detail::lutfill; break;
-        case BwmorphOp::kHbreak: single = &detail::luthbreak; break;
-        case BwmorphOp::kMajority: single = &detail::lutmajority; break;
-        case BwmorphOp::kPerim4: single = &detail::lutper4; break;
-        case BwmorphOp::kPerim8: single = &detail::lutper8; break;
-        case BwmorphOp::kRemove: single = &detail::lutremove; break;
+        case BwmorphOp::Dilate: single = &detail::lutdilate; break;
+        case BwmorphOp::Erode: single = &detail::luterode; break;
+        case BwmorphOp::Bridge: single = &detail::lutbridge; break;
+        case BwmorphOp::Clean: single = &detail::lutclean; break;
+        case BwmorphOp::Diag: single = &detail::lutdiag; break;
+        case BwmorphOp::Endpoints: single = &detail::lutendpoints; break;
+        case BwmorphOp::Fatten: single = &detail::lutfatten; break;
+        case BwmorphOp::Fill: single = &detail::lutfill; break;
+        case BwmorphOp::Hbreak: single = &detail::luthbreak; break;
+        case BwmorphOp::Majority: single = &detail::lutmajority; break;
+        case BwmorphOp::Perim4: single = &detail::lutper4; break;
+        case BwmorphOp::Perim8: single = &detail::lutper8; break;
+        case BwmorphOp::Remove: single = &detail::lutremove; break;
         default: break;
     }
     if (single != nullptr) {
@@ -644,31 +649,31 @@ bool run_bwmorph_pass(BwmorphOp op, u8* bw, usize rows, usize cols, u8* tmp, All
     }
 
     switch (op) {
-        case BwmorphOp::kOpen:
+        case BwmorphOp::Open:
             op_open(bw, rows, cols, tmp);
             return true;
-        case BwmorphOp::kClose:
+        case BwmorphOp::Close:
             op_close(bw, rows, cols, tmp);
             return true;
-        case BwmorphOp::kBothat: {
+        case BwmorphOp::Bothat: {
             Array<u8> closed(ArrayRef<u8>(bw, n), alloc);
             Array<u8> ctmp(n, alloc);
             op_close(closed.data(), rows, cols, ctmp.data());
             bool_and_not(closed.data(), bw, bw, n);
             return true;
         }
-        case BwmorphOp::kTophat: {
+        case BwmorphOp::Tophat: {
             Array<u8> opened(ArrayRef<u8>(bw, n), alloc);
             Array<u8> otmp(n, alloc);
             op_open(opened.data(), rows, cols, otmp.data());
             bool_and_not(bw, opened.data(), bw, n);
             return true;
         }
-        case BwmorphOp::kThin:
+        case BwmorphOp::Thin:
             bwlookup3x3_u8(bw, tmp, rows, cols, detail::lutthin1);
             bwlookup3x3_u8(tmp, bw, rows, cols, detail::lutthin2);
             return true;
-        case BwmorphOp::kSkel: {
+        case BwmorphOp::Skel: {
             static const Lut512* const kSkel[8] = {
                 &detail::lutskel1, &detail::lutskel2, &detail::lutskel3, &detail::lutskel4,
                 &detail::lutskel5, &detail::lutskel6, &detail::lutskel7, &detail::lutskel8,
@@ -681,23 +686,23 @@ bool run_bwmorph_pass(BwmorphOp op, u8* bw, usize rows, usize cols, u8* tmp, All
             }
             return true;
         }
-        case BwmorphOp::kShrink: {
+        case BwmorphOp::Shrink: {
             Array<u8> m(n, alloc);
             Array<u8> cand(n, alloc);
             op_shrink(bw, rows, cols, m.data(), cand.data());
             return true;
         }
-        case BwmorphOp::kSpur: {
+        case BwmorphOp::Spur: {
             Array<u8> end_points(n, alloc);
             Array<u8> e(n, alloc);
             Array<u8> t(n, alloc);
             op_spur(bw, rows, cols, end_points.data(), e.data(), t.data());
             return true;
         }
-        case BwmorphOp::kThicken:
+        case BwmorphOp::Thicken:
             op_thicken(bw, rows, cols, alloc);
             return true;
-        case BwmorphOp::kBranchpoints:
+        case BwmorphOp::Branchpoints:
             op_branchpoints(bw, rows, cols, alloc);
             return true;
         default:
@@ -707,18 +712,19 @@ bool run_bwmorph_pass(BwmorphOp op, u8* bw, usize rows, usize cols, u8* tmp, All
 
 } // namespace
 
-ImageStatus strel_square(i32 n, StrelMask& out, Allocator* alloc) {
+Result<StrelMask> strel_square(i32 n, Allocator* alloc) {
     if (n < 1) {
         n = 1;
     }
     const usize nu = as<usize>(n);
+    StrelMask out;
     out.rows = nu;
     out.cols = nu;
-    out.mask_col_major = Array<u8>(nu * nu, u8{1}, alloc);
-    return ImageStatus::kOk;
+    out.mask = Array<u8>(nu * nu, u8{1}, alloc);
+    return out;
 }
 
-ImageStatus strel_rect(i32 rows, i32 cols, StrelMask& out, Allocator* alloc) {
+Result<StrelMask> strel_rect(i32 rows, i32 cols, Allocator* alloc) {
     if (rows < 1) {
         rows = 1;
     }
@@ -727,41 +733,43 @@ ImageStatus strel_rect(i32 rows, i32 cols, StrelMask& out, Allocator* alloc) {
     }
     const usize ru = as<usize>(rows);
     const usize cu = as<usize>(cols);
+    StrelMask out;
     out.rows = ru;
     out.cols = cu;
-    out.mask_col_major = Array<u8>(ru * cu, u8{1}, alloc);
-    return ImageStatus::kOk;
+    out.mask = Array<u8>(ru * cu, u8{1}, alloc);
+    return out;
 }
 
-ImageStatus strel_diamond(i32 radius, StrelMask& out, Allocator* alloc) {
+Result<StrelMask> strel_diamond(i32 radius, Allocator* alloc) {
     if (radius < 1) {
         radius = 1;
     }
     const i32 n = 2 * radius + 1;
     const usize nu = as<usize>(n);
+    StrelMask out;
     out.rows = nu;
     out.cols = nu;
-    out.mask_col_major = Array<u8>(nu * nu, u8{0}, alloc);
+    out.mask = Array<u8>(nu * nu, u8{0}, alloc);
     for (i32 c = 0; c < n; ++c) {
         for (i32 r = 0; r < n; ++r) {
             if (abs(r - radius) + abs(c - radius) <= radius) {
-                out.mask_col_major[as<usize>(c) * nu + as<usize>(r)] = 1;
+                out.mask[as<usize>(c) * nu + as<usize>(r)] = 1;
             }
         }
     }
-    return ImageStatus::kOk;
+    return out;
 }
 
-ImageStatus strel_disk(f64 radius, i32 n_periodic, StrelMask& out, Allocator* alloc) {
+Result<StrelMask> strel_disk(f64 radius, i32 n_periodic, Allocator* alloc) {
     if (!is_finite(radius) || radius > 1e5) {
-        return ImageStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     if (radius < 1.0) {
         radius = 1.0;
     }
     const i32 r = as<i32>(round(radius));
     if (r < 3 || (n_periodic != 4 && n_periodic != 6 && n_periodic != 8)) {
-        return strel_disk_euclidean(radius, out, alloc);
+        return strel_disk_euclidean(radius, alloc);
     }
 
     struct Vec2 {
@@ -816,20 +824,21 @@ ImageStatus strel_disk(f64 radius, i32 n_periodic, StrelMask& out, Allocator* al
     }
     const usize h = as<usize>(2 * rad_r + 1);
     const usize w = as<usize>(2 * rad_c + 1);
+    StrelMask out;
     out.rows = h;
     out.cols = w;
-    out.mask_col_major = Array<u8>(h * w, u8{0}, alloc);
+    out.mask = Array<u8>(h * w, u8{0}, alloc);
     for (const GridPt& p : pts) {
         const usize pr = as<usize>(p.r + rad_r);
         const usize pc = as<usize>(p.c + rad_c);
-        out.mask_col_major[pc * h + pr] = 1;
+        out.mask[pc * h + pr] = 1;
     }
-    return ImageStatus::kOk;
+    return out;
 }
 
-ImageStatus strel_line(f64 length, f64 theta_deg, StrelMask& out, Allocator* alloc) {
+Result<StrelMask> strel_line(f64 length, f64 theta_deg, Allocator* alloc) {
     if (!is_finite(length) || !is_finite(theta_deg) || length > 1e5) {
-        return ImageStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     if (length < 1.0) {
         length = 1.0;
@@ -841,9 +850,10 @@ ImageStatus strel_line(f64 length, f64 theta_deg, StrelMask& out, Allocator* all
     const i32 h = max(1, as<i32>(ceil(2.0 * abs(cy) + 1.0)));
     const usize hu = as<usize>(h);
     const usize wu = as<usize>(w);
+    StrelMask out;
     out.rows = hu;
     out.cols = wu;
-    out.mask_col_major = Array<u8>(hu * wu, u8{0}, alloc);
+    out.mask = Array<u8>(hu * wu, u8{0}, alloc);
     const f64 r0 = as<f64>(h - 1) * 0.5;
     const f64 c0 = as<f64>(w - 1) * 0.5;
     const i32 nstep = max(1, as<i32>(ceil(length)));
@@ -852,56 +862,46 @@ ImageStatus strel_line(f64 length, f64 theta_deg, StrelMask& out, Allocator* all
         const i32 rr = as<i32>(round(r0 + t * sin(th)));
         const i32 cc = as<i32>(round(c0 + t * cos(th)));
         if (rr >= 0 && rr < h && cc >= 0 && cc < w) {
-            out.mask_col_major[as<usize>(cc) * hu + as<usize>(rr)] = 1;
+            out.mask[as<usize>(cc) * hu + as<usize>(rr)] = 1;
         }
     }
-    return ImageStatus::kOk;
+    return out;
 }
 
-ImageStatus morph_erode_u8(ArrayRef<u8> src_col_major, usize height, usize width,
-                           ArrayRef<u8> se_col_major, usize se_h, usize se_w,
-                           MutArrayRef<u8> dst_col_major, Allocator* alloc) {
-    return morph_flat_u8_impl<true>(src_col_major, height, width, se_col_major, se_h, se_w,
-                                    dst_col_major, alloc);
+Error morph_erode(MatRef<u8> src, MatRef<u8> se, MutMatRef<u8> dst, Allocator* alloc) {
+    return morph_flat_u8_impl<true>(src, se, dst, alloc);
 }
 
-ImageStatus morph_dilate_u8(ArrayRef<u8> src_col_major, usize height, usize width,
-                            ArrayRef<u8> se_col_major, usize se_h, usize se_w,
-                            MutArrayRef<u8> dst_col_major, Allocator* alloc) {
-    return morph_flat_u8_impl<false>(src_col_major, height, width, se_col_major, se_h, se_w,
-                                     dst_col_major, alloc);
+Error morph_dilate(MatRef<u8> src, MatRef<u8> se, MutMatRef<u8> dst, Allocator* alloc) {
+    return morph_flat_u8_impl<false>(src, se, dst, alloc);
 }
 
-ImageStatus morph_erode_f64(ArrayRef<f64> src_col_major, usize height, usize width,
-                            ArrayRef<u8> se_col_major, usize se_h, usize se_w,
-                            MutArrayRef<f64> dst_col_major) noexcept {
-    return morph_flat_f64_impl<true>(src_col_major, height, width, se_col_major, se_h, se_w,
-                                     dst_col_major);
+Error morph_erode(MatRef<f64> src, MatRef<u8> se, MutMatRef<f64> dst) noexcept {
+    return morph_flat_f64_impl<true>(src, se, dst);
 }
 
-ImageStatus morph_dilate_f64(ArrayRef<f64> src_col_major, usize height, usize width,
-                             ArrayRef<u8> se_col_major, usize se_h, usize se_w,
-                             MutArrayRef<f64> dst_col_major) noexcept {
-    return morph_flat_f64_impl<false>(src_col_major, height, width, se_col_major, se_h, se_w,
-                                      dst_col_major);
+Error morph_dilate(MatRef<f64> src, MatRef<u8> se, MutMatRef<f64> dst) noexcept {
+    return morph_flat_f64_impl<false>(src, se, dst);
 }
 
-ImageStatus imreconstruct_f64(ArrayRef<f64> marker_col_major, ArrayRef<f64> mask_col_major,
-                              usize height, usize width, i32 conn, MutArrayRef<f64> out_col_major,
-                              Allocator* alloc) {
-    const usize n = height * width;
-    if (marker_col_major.size() < n || mask_col_major.size() < n || out_col_major.size() < n) {
-        return ImageStatus::kInvalidArgument;
+Error imreconstruct(MatRef<f64> marker, MatRef<f64> mask, i32 conn, MutMatRef<f64> out,
+                    Allocator* alloc) {
+    if (marker.empty() || mask.rows() != marker.rows() || mask.cols() != marker.cols() ||
+        out.rows() != marker.rows() || out.cols() != marker.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (n == 0) {
-        return ImageStatus::kOk;
-    }
+    const usize height = marker.rows();
+    const usize width = marker.cols();
+    const usize n = marker.size();
+    const ArrayRef<f64> marker_col_major(marker.data(), n);
+    const ArrayRef<f64> mask_col_major(mask.data(), n);
+    MutArrayRef<f64> out_col_major(out.data(), n);
     if (conn != 4) {
         conn = 8;
     }
     for (usize i = 0; i < n; ++i) {
         if (is_nan(marker_col_major[i]) || is_nan(mask_col_major[i])) {
-            return ImageStatus::kInvalidArgument;
+            return Error{ErrorCode::InvalidArgument, 0};
         }
     }
 
@@ -1011,18 +1011,19 @@ ImageStatus imreconstruct_f64(ArrayRef<f64> marker_col_major, ArrayRef<f64> mask
         }
     }
 
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus imfill_holes_binary(ArrayRef<u8> bw_col_major, usize height, usize width, i32 conn,
-                                MutArrayRef<u8> out_col_major, Allocator* alloc) {
-    const usize n = height * width;
-    if (bw_col_major.size() < n || out_col_major.size() < n) {
-        return ImageStatus::kInvalidArgument;
+Error imfill_holes(MatRef<u8> bw, i32 conn, MutMatRef<u8> out, Allocator* alloc) {
+    if (bw.empty() || out.rows() != bw.rows() || out.cols() != bw.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (n == 0) {
-        return ImageStatus::kOk;
-    }
+    const usize height = bw.rows();
+    const usize width = bw.cols();
+    const usize n = bw.size();
+    const u8* bw_col_major = bw.data();
+    u8* out_col_major = out.data();
+
     ArenaTemp scratch = get_scratch(alloc);
     Array<f64> marker(n, scratch.allocator());
     Array<f64> mask(n, scratch.allocator());
@@ -1036,27 +1037,27 @@ ImageStatus imfill_holes_binary(ArrayRef<u8> bw_col_major, usize height, usize w
             marker[idx] = (on_rim && !fg) ? 1.0 : 0.0;
         }
     }
-    const ImageStatus st =
-        imreconstruct_f64(marker, mask, height, width, conn, recon, scratch.allocator());
-    if (st != ImageStatus::kOk) {
-        return st;
-    }
+    KEEL_TRY(imreconstruct(MatRef<f64>(marker.as_ref(), height, width),
+                           MatRef<f64>(mask.as_ref(), height, width), conn,
+                           MutMatRef<f64>(recon.as_mut_ref(), height, width),
+                           scratch.allocator()));
     for (usize i = 0; i < n; ++i) {
         out_col_major[i] = (recon[i] != 0.0) ? u8{0} : u8{1};
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus imfill_holes_gray(ArrayRef<f64> img_col_major, usize height, usize width, i32 conn,
-                              MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    const usize n = height * width;
-    if (img_col_major.size() < n || out_col_major.size() < n) {
-        return ImageStatus::kInvalidArgument;
+Error imfill_holes(MatRef<f64> img, i32 conn, MutMatRef<f64> out, Allocator* alloc) {
+    if (img.empty() || out.rows() != img.rows() || out.cols() != img.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (n == 0) {
-        return ImageStatus::kOk;
-    }
+    const usize height = img.rows();
+    const usize width = img.cols();
+    const usize n = img.size();
+    const f64* img_col_major = img.data();
+    f64* out_col_major = out.data();
     const f64 neg_inf = -Limits<f64>::infinity();
+
     ArenaTemp scratch = get_scratch(alloc);
     Array<f64> marker(n, scratch.allocator());
     Array<f64> mask(n, scratch.allocator());
@@ -1070,26 +1071,25 @@ ImageStatus imfill_holes_gray(ArrayRef<f64> img_col_major, usize height, usize w
             marker[idx] = on_rim ? ic : neg_inf;
         }
     }
-    const ImageStatus st =
-        imreconstruct_f64(marker, mask, height, width, conn, recon, scratch.allocator());
-    if (st != ImageStatus::kOk) {
-        return st;
-    }
+    KEEL_TRY(imreconstruct(MatRef<f64>(marker.as_ref(), height, width),
+                           MatRef<f64>(mask.as_ref(), height, width), conn,
+                           MutMatRef<f64>(recon.as_mut_ref(), height, width),
+                           scratch.allocator()));
     for (usize i = 0; i < n; ++i) {
         out_col_major[i] = -recon[i];
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus imregionalmax_2d(ArrayRef<f64> img_col_major, usize height, usize width, i32 conn,
-                             MutArrayRef<u8> out_col_major, Allocator* alloc) {
-    const usize n = height * width;
-    if (img_col_major.size() < n || out_col_major.size() < n) {
-        return ImageStatus::kInvalidArgument;
+Error imregionalmax_2d(MatRef<f64> img, i32 conn, MutMatRef<u8> out, Allocator* alloc) {
+    if (img.empty() || out.rows() != img.rows() || out.cols() != img.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (n == 0) {
-        return ImageStatus::kOk;
-    }
+    const usize height = img.rows();
+    const usize width = img.cols();
+    const usize n = img.size();
+    const f64* img_col_major = img.data();
+    u8* out_col_major = out.data();
     if (conn != 4) {
         conn = 8;
     }
@@ -1155,79 +1155,77 @@ ImageStatus imregionalmax_2d(ArrayRef<f64> img_col_major, usize height, usize wi
             }
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus imregionalmin_2d(ArrayRef<f64> img_col_major, usize height, usize width, i32 conn,
-                             MutArrayRef<u8> out_col_major, Allocator* alloc) {
-    const usize n = height * width;
-    if (img_col_major.size() < n || out_col_major.size() < n) {
-        return ImageStatus::kInvalidArgument;
+Error imregionalmin_2d(MatRef<f64> img, i32 conn, MutMatRef<u8> out, Allocator* alloc) {
+    if (img.empty() || out.rows() != img.rows() || out.cols() != img.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (n == 0) {
-        return ImageStatus::kOk;
-    }
+    const usize height = img.rows();
+    const usize width = img.cols();
+    const usize n = img.size();
     ArenaTemp scratch = get_scratch(alloc);
     Array<f64> inv(n, scratch.allocator());
     for (usize i = 0; i < n; ++i) {
-        inv[i] = -img_col_major[i];
+        inv[i] = -img.data()[i];
     }
-    return imregionalmax_2d(inv, height, width, conn, out_col_major, scratch.allocator());
+    return imregionalmax_2d(MatRef<f64>(inv.as_ref(), height, width), conn, out,
+                            scratch.allocator());
 }
 
-ImageStatus imhmax_2d(ArrayRef<f64> img_col_major, usize height, usize width, f64 h, i32 conn,
-                      MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    const usize n = height * width;
-    if (img_col_major.size() < n || out_col_major.size() < n || !is_finite(h) || !(h >= 0.0)) {
-        return ImageStatus::kInvalidArgument;
+Error imhmax_2d(MatRef<f64> img, f64 h, i32 conn, MutMatRef<f64> out, Allocator* alloc) {
+    if (img.empty() || out.rows() != img.rows() || out.cols() != img.cols() || !is_finite(h) ||
+        !(h >= 0.0)) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (n == 0) {
-        return ImageStatus::kOk;
-    }
+    const usize height = img.rows();
+    const usize width = img.cols();
+    const usize n = img.size();
     ArenaTemp scratch = get_scratch(alloc);
     Array<f64> marker(n, scratch.allocator());
     for (usize i = 0; i < n; ++i) {
-        marker[i] = img_col_major[i] - h;
+        marker[i] = img.data()[i] - h;
     }
-    return imreconstruct_f64(marker, img_col_major, height, width, conn, out_col_major,
-                             scratch.allocator());
+    return imreconstruct(MatRef<f64>(marker.as_ref(), height, width), img, conn, out,
+                         scratch.allocator());
 }
 
-ImageStatus imhmin_2d(ArrayRef<f64> img_col_major, usize height, usize width, f64 h, i32 conn,
-                      MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    const usize n = height * width;
-    if (img_col_major.size() < n || out_col_major.size() < n || !is_finite(h) || !(h >= 0.0)) {
-        return ImageStatus::kInvalidArgument;
+Error imhmin_2d(MatRef<f64> img, f64 h, i32 conn, MutMatRef<f64> out, Allocator* alloc) {
+    if (img.empty() || out.rows() != img.rows() || out.cols() != img.cols() || !is_finite(h) ||
+        !(h >= 0.0)) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (n == 0) {
-        return ImageStatus::kOk;
-    }
+    const usize height = img.rows();
+    const usize width = img.cols();
+    const usize n = img.size();
     ArenaTemp scratch = get_scratch(alloc);
     Array<f64> inv(n, scratch.allocator());
     Array<f64> j_inv(n, scratch.allocator());
     for (usize i = 0; i < n; ++i) {
-        inv[i] = -img_col_major[i];
+        inv[i] = -img.data()[i];
     }
-    const ImageStatus st = imhmax_2d(inv, height, width, h, conn, j_inv, scratch.allocator());
-    if (st != ImageStatus::kOk) {
-        return st;
-    }
+    KEEL_TRY(imhmax_2d(MatRef<f64>(inv.as_ref(), height, width), h, conn,
+                       MutMatRef<f64>(j_inv.as_mut_ref(), height, width), scratch.allocator()));
     for (usize i = 0; i < n; ++i) {
-        out_col_major[i] = -j_inv[i];
+        out.data()[i] = -j_inv[i];
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus imimposemin_2d(ArrayRef<f64> img_col_major, ArrayRef<u8> bw_col_major, usize height,
-                           usize width, bool is_float_class, i32 conn,
-                           MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    const usize n = height * width;
-    if (img_col_major.size() < n || bw_col_major.size() < n || out_col_major.size() < n) {
-        return ImageStatus::kInvalidArgument;
+Error imimposemin_2d(MatRef<f64> img, MatRef<u8> bw, bool is_float_class, i32 conn,
+                     MutMatRef<f64> out, Allocator* alloc) {
+    if (img.empty() || bw.rows() != img.rows() || bw.cols() != img.cols() ||
+        out.rows() != img.rows() || out.cols() != img.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (n == 0) {
-        return ImageStatus::kOk;
-    }
+    const usize height = img.rows();
+    const usize width = img.cols();
+    const usize n = img.size();
+    const f64* img_col_major = img.data();
+    const u8* bw_col_major = bw.data();
+    f64* out_col_major = out.data();
+
     const f64 pos_inf = Limits<f64>::infinity();
     const f64 neg_inf = -pos_inf;
     f64 min_i = pos_inf;
@@ -1261,26 +1259,26 @@ ImageStatus imimposemin_2d(ArrayRef<f64> img_col_major, ArrayRef<u8> bw_col_majo
         m_inv[i] = cap_t - md;
         g_inv[i] = cap_t - gd;
     }
-    const ImageStatus st =
-        imreconstruct_f64(g_inv, m_inv, height, width, conn, j_inv, scratch.allocator());
-    if (st != ImageStatus::kOk) {
-        return st;
-    }
+    KEEL_TRY(imreconstruct(MatRef<f64>(g_inv.as_ref(), height, width),
+                           MatRef<f64>(m_inv.as_ref(), height, width), conn,
+                           MutMatRef<f64>(j_inv.as_mut_ref(), height, width),
+                           scratch.allocator()));
     for (usize i = 0; i < n; ++i) {
         out_col_major[i] = cap_t - j_inv[i];
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus imclearborder_binary(ArrayRef<u8> bw_col_major, usize height, usize width, i32 conn,
-                                 MutArrayRef<u8> out_col_major, Allocator* alloc) {
-    const usize n = height * width;
-    if (bw_col_major.size() < n || out_col_major.size() < n) {
-        return ImageStatus::kInvalidArgument;
+Error imclearborder_binary(MatRef<u8> bw, i32 conn, MutMatRef<u8> out, Allocator* alloc) {
+    if (bw.empty() || out.rows() != bw.rows() || out.cols() != bw.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (n == 0) {
-        return ImageStatus::kOk;
-    }
+    const usize height = bw.rows();
+    const usize width = bw.cols();
+    const usize n = bw.size();
+    const u8* bw_col_major = bw.data();
+    u8* out_col_major = out.data();
+
     ArenaTemp scratch = get_scratch(alloc);
     Array<f64> marker(n, scratch.allocator());
     Array<f64> mask(n, scratch.allocator());
@@ -1294,28 +1292,28 @@ ImageStatus imclearborder_binary(ArrayRef<u8> bw_col_major, usize height, usize 
             marker[idx] = (on_rim && fg) ? 1.0 : 0.0;
         }
     }
-    const ImageStatus st =
-        imreconstruct_f64(marker, mask, height, width, conn, recon, scratch.allocator());
-    if (st != ImageStatus::kOk) {
-        return st;
-    }
+    KEEL_TRY(imreconstruct(MatRef<f64>(marker.as_ref(), height, width),
+                           MatRef<f64>(mask.as_ref(), height, width), conn,
+                           MutMatRef<f64>(recon.as_mut_ref(), height, width),
+                           scratch.allocator()));
     for (usize i = 0; i < n; ++i) {
         const bool b = (bw_col_major[i] != 0);
         const bool rim = (recon[i] != 0.0);
         out_col_major[i] = (b && !rim) ? u8{1} : u8{0};
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus imkeepborder_binary(ArrayRef<u8> bw_col_major, usize height, usize width, i32 conn,
-                                MutArrayRef<u8> out_col_major, Allocator* alloc) {
-    const usize n = height * width;
-    if (bw_col_major.size() < n || out_col_major.size() < n) {
-        return ImageStatus::kInvalidArgument;
+Error imkeepborder_binary(MatRef<u8> bw, i32 conn, MutMatRef<u8> out, Allocator* alloc) {
+    if (bw.empty() || out.rows() != bw.rows() || out.cols() != bw.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (n == 0) {
-        return ImageStatus::kOk;
-    }
+    const usize height = bw.rows();
+    const usize width = bw.cols();
+    const usize n = bw.size();
+    const u8* bw_col_major = bw.data();
+    u8* out_col_major = out.data();
+
     ArenaTemp scratch = get_scratch(alloc);
     Array<f64> marker(n, scratch.allocator());
     Array<f64> mask(n, scratch.allocator());
@@ -1329,27 +1327,27 @@ ImageStatus imkeepborder_binary(ArrayRef<u8> bw_col_major, usize height, usize w
             marker[idx] = (on_rim && fg) ? 1.0 : 0.0;
         }
     }
-    const ImageStatus st =
-        imreconstruct_f64(marker, mask, height, width, conn, recon, scratch.allocator());
-    if (st != ImageStatus::kOk) {
-        return st;
-    }
+    KEEL_TRY(imreconstruct(MatRef<f64>(marker.as_ref(), height, width),
+                           MatRef<f64>(mask.as_ref(), height, width), conn,
+                           MutMatRef<f64>(recon.as_mut_ref(), height, width),
+                           scratch.allocator()));
     for (usize i = 0; i < n; ++i) {
         out_col_major[i] = (recon[i] != 0.0) ? u8{1} : u8{0};
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus bwpack_2d(ArrayRef<u8> bw_col_major, usize height, usize width,
-                      MutArrayRef<u32> out_col_major) noexcept {
+Error bwpack_2d(MatRef<u8> bw, MutMatRef<u32> out) noexcept {
     constexpr usize kBits = 32;
+    if (bw.empty()) return Error{ErrorCode::InvalidArgument, 0};
+    const usize height = bw.rows();
+    const usize width = bw.cols();
     const usize out_h = (height + kBits - 1) / kBits;
-    if (bw_col_major.size() < height * width || out_col_major.size() < out_h * width) {
-        return ImageStatus::kInvalidArgument;
+    if (out.rows() != out_h || out.cols() != width) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (out_h == 0 || width == 0) {
-        return ImageStatus::kOk;
-    }
+    const u8* bw_col_major = bw.data();
+    u32* out_col_major = out.data();
     for (usize c = 0; c < width; ++c) {
         for (usize orow = 0; orow < out_h; ++orow) {
             u32 word = 0;
@@ -1365,19 +1363,20 @@ ImageStatus bwpack_2d(ArrayRef<u8> bw_col_major, usize height, usize width,
             out_col_major[c * out_h + orow] = word;
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus bwunpack_2d(ArrayRef<u32> packed_col_major, usize packed_h, usize width, usize out_h,
-                        MutArrayRef<u8> out_col_major) noexcept {
+Error bwunpack_2d(MatRef<u32> packed, MutMatRef<u8> out) noexcept {
     constexpr usize kBits = 32;
-    if (out_h > packed_h * kBits || packed_col_major.size() < packed_h * width ||
-        out_col_major.size() < out_h * width) {
-        return ImageStatus::kInvalidArgument;
+    if (packed.empty() || out.empty()) return Error{ErrorCode::InvalidArgument, 0};
+    const usize packed_h = packed.rows();
+    const usize width = packed.cols();
+    const usize out_h = out.rows();
+    if (out.cols() != width || out_h > packed_h * kBits) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (out_h == 0 || width == 0) {
-        return ImageStatus::kOk;
-    }
+    const u32* packed_col_major = packed.data();
+    u8* out_col_major = out.data();
     for (usize c = 0; c < width; ++c) {
         for (usize r = 0; r < out_h; ++r) {
             const usize orow = r / kBits;
@@ -1386,23 +1385,22 @@ ImageStatus bwunpack_2d(ArrayRef<u32> packed_col_major, usize packed_h, usize wi
             out_col_major[c * out_h + r] = as<u8>(bit);
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus bwlookup_nxn(ArrayRef<u8> bw_col_major, usize height, usize width, ArrayRef<f64> lut,
-                         usize n, MutArrayRef<f64> out_col_major) noexcept {
-    if (n == 0 || n > 5) {
-        return ImageStatus::kInvalidArgument;
+Error bwlookup_nxn(MatRef<u8> bw, ArrayRef<f64> lut, usize n, MutMatRef<f64> out) noexcept {
+    if (n == 0 || n > 5 || bw.empty() || out.rows() != bw.rows() || out.cols() != bw.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     const usize nq = n * n;
     const usize lut_len = usize{1} << nq;
-    const usize total = height * width;
-    if (lut.size() < lut_len || bw_col_major.size() < total || out_col_major.size() < total) {
-        return ImageStatus::kInvalidArgument;
+    if (lut.size() < lut_len) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (total == 0) {
-        return ImageStatus::kOk;
-    }
+    const usize height = bw.rows();
+    const usize width = bw.cols();
+    const u8* bw_col_major = bw.data();
+    f64* out_col_major = out.data();
 
     const isize hs = as<isize>(height);
     const isize ws = as<isize>(width);
@@ -1432,20 +1430,23 @@ ImageStatus bwlookup_nxn(ArrayRef<u8> bw_col_major, usize height, usize width, A
             out_col_major[as<usize>(c) * height + as<usize>(r)] = lut[idx];
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus bwmorph_2d(ArrayRef<u8> bw_col_major, usize height, usize width, BwmorphOp op,
-                       i32 iterations, MutArrayRef<u8> out_col_major, Allocator* alloc) {
-    const usize n = height * width;
-    if (bw_col_major.size() < n || out_col_major.size() < n) {
-        return ImageStatus::kInvalidArgument;
+Error bwmorph_2d(MatRef<u8> bw, BwmorphOp op, i32 iterations, MutMatRef<u8> out, Allocator* alloc) {
+    if (bw.empty() || out.rows() != bw.rows() || out.cols() != bw.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
+    const usize height = bw.rows();
+    const usize width = bw.cols();
+    const usize n = bw.size();
+    const u8* bw_col_major = bw.data();
+    u8* out_col_major = out.data();
     for (usize i = 0; i < n; ++i) {
         out_col_major[i] = (bw_col_major[i] != 0) ? u8{1} : u8{0};
     }
-    if (n == 0 || iterations == 0) {
-        return ImageStatus::kOk;
+    if (iterations == 0) {
+        return Error::ok();
     }
 
     constexpr i32 kSafetyCap = 10000;
@@ -1460,27 +1461,28 @@ ImageStatus bwmorph_2d(ArrayRef<u8> bw_col_major, usize height, usize width, Bwm
             prev[i] = out_col_major[i];
         }
         ArenaTemp pass_scratch = get_scratch(alloc);
-        if (!run_bwmorph_pass(op, out_col_major.data(), height, width, tmp.data(),
+        if (!run_bwmorph_pass(op, out_col_major, height, width, tmp.data(),
                               pass_scratch.allocator())) {
-            return ImageStatus::kInvalidArgument;
+            return Error{ErrorCode::InvalidArgument, 0};
         }
-        if (bool_equal(out_col_major.data(), prev.data(), n)) {
+        if (bool_equal(out_col_major, prev.data(), n)) {
             break;
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus bwmorph3_3d(ArrayRef<u8> vol_col_major, usize height, usize width, usize pages,
-                        Bwmorph3Op op, MutArrayRef<u8> out_col_major) noexcept {
+Error bwmorph3_3d(VolRef<u8> vol, Bwmorph3Op op, MutVolRef<u8> out) noexcept {
+    if (vol.empty() || out.extent(0) != vol.extent(0) || out.extent(1) != vol.extent(1) ||
+        out.extent(2) != vol.extent(2)) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    const usize height = vol.extent(0);
+    const usize width = vol.extent(1);
+    const usize pages = vol.extent(2);
     const usize plane = height * width;
-    const usize total = plane * pages;
-    if (vol_col_major.size() < total || out_col_major.size() < total) {
-        return ImageStatus::kInvalidArgument;
-    }
-    if (total == 0) {
-        return ImageStatus::kOk;
-    }
+    const u8* vol_col_major = vol.data();
+    u8* out_col_major = out.data();
 
     const i32 h = as<i32>(height);
     const i32 w = as<i32>(width);
@@ -1509,37 +1511,39 @@ ImageStatus bwmorph3_3d(ArrayRef<u8> vol_col_major, usize height, usize width, u
                                    at(r, c + 1, p) + at(r, c, p - 1) + at(r, c, p + 1);
                 bool v = false;
                 switch (op) {
-                    case Bwmorph3Op::kBranchpoints: v = (centre != 0 && count > 3); break;
-                    case Bwmorph3Op::kClean: v = (centre != 0 && count != 1); break;
-                    case Bwmorph3Op::kEndpoints: v = (centre != 0 && count == 2); break;
-                    case Bwmorph3Op::kFill: v = (centre != 0 || faces6 == 6); break;
-                    case Bwmorph3Op::kMajority: v = (count > 13); break;
-                    case Bwmorph3Op::kRemove: v = (centre != 0 && faces6 != 6); break;
+                    case Bwmorph3Op::Branchpoints: v = (centre != 0 && count > 3); break;
+                    case Bwmorph3Op::Clean: v = (centre != 0 && count != 1); break;
+                    case Bwmorph3Op::Endpoints: v = (centre != 0 && count == 2); break;
+                    case Bwmorph3Op::Fill: v = (centre != 0 || faces6 == 6); break;
+                    case Bwmorph3Op::Majority: v = (count > 13); break;
+                    case Bwmorph3Op::Remove: v = (centre != 0 && faces6 != 6); break;
                 }
                 const usize idx = as<usize>(p) * plane + as<usize>(c) * height + as<usize>(r);
                 out_col_major[idx] = v ? u8{1} : u8{0};
             }
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus bwtraceboundary_2d(ArrayRef<u8> bw_col_major, usize height, usize width, i64 start_row,
-                               i64 start_col, i32 first_step_dir, i32 conn, usize max_points,
-                               bool clockwise, Array<BoundaryPoint>& out_points) {
-    const usize total = height * width;
-    if (bw_col_major.size() < total || (conn != 4 && conn != 8)) {
-        return ImageStatus::kInvalidArgument;
+Result<Array<BoundaryPoint>> bwtraceboundary_2d(MatRef<u8> bw, i64 start_row, i64 start_col,
+                                                i32 first_step_dir, i32 conn, usize max_points,
+                                                bool clockwise, Allocator* alloc) {
+    if (bw.empty() || (conn != 4 && conn != 8)) {
+        return ErrorCode::InvalidArgument;
     }
+    const usize height = bw.rows();
+    const usize width = bw.cols();
+    const u8* bw_col_major = bw.data();
     if (start_row < 0 || start_col < 0 || as<usize>(start_row) >= height ||
         as<usize>(start_col) >= width) {
-        return ImageStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     if (first_step_dir < 0 || first_step_dir >= conn) {
-        return ImageStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     if (bw_col_major[as<usize>(start_col) * height + as<usize>(start_row)] == 0) {
-        return ImageStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
 
     static constexpr i32 kDr8[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
@@ -1559,7 +1563,7 @@ ImageStatus bwtraceboundary_2d(ArrayRef<u8> bw_col_major, usize height, usize wi
         return bw_col_major[as<usize>(c) * height + as<usize>(r)] != 0;
     };
 
-    out_points.clear();
+    Array<BoundaryPoint> out_points(alloc);
     out_points.reserve(64);
     out_points.push_back(BoundaryPoint{start_row, start_col});
 
@@ -1591,7 +1595,7 @@ ImageStatus bwtraceboundary_2d(ArrayRef<u8> bw_col_major, usize height, usize wi
             break;
         }
     }
-    return ImageStatus::kOk;
+    return out_points;
 }
 
 } // namespace keel::image

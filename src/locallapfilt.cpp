@@ -250,19 +250,19 @@ Plane llf_core(const Plane& input, f32 sigma, f32 alpha, f32 beta, i32 num_inten
 
 } // namespace
 
-ImageStatus local_laplacian_gray(ArrayRef<f32> in_col_major, usize height, usize width, f32 sigma,
-                                 f32 alpha, f32 beta, i32 num_intensity_levels,
-                                 MutArrayRef<f32> out_col_major, Allocator* alloc) {
-    if (height == 0u || width == 0u || height > Limits<usize>::kMax / width ||
+Error local_laplacian_gray(MatRef<f32> in, f32 sigma, f32 alpha, f32 beta,
+                           i32 num_intensity_levels, MutMatRef<f32> out, Allocator* alloc) {
+    if (in.empty() || out.rows() != in.rows() || out.cols() != in.cols() ||
         !keel::is_finite(as<f64>(sigma)) || sigma < 0.0f ||
         !keel::is_finite(as<f64>(alpha)) || !(alpha > 0.0f) || !keel::is_finite(as<f64>(beta)) ||
         beta < 0.0f) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    const usize n = height * width;
-    if (in_col_major.size() < n || out_col_major.size() < n) {
-        return ImageStatus::kInvalidArgument;
-    }
+    const usize height = in.rows();
+    const usize width = in.cols();
+    const usize n = in.size();
+    const f32* in_col_major = in.data();
+    f32* out_col_major = out.data();
 
     ArenaTemp scratch = get_scratch(alloc);
     Plane in_p(height, width, scratch.allocator());
@@ -270,25 +270,31 @@ ImageStatus local_laplacian_gray(ArrayRef<f32> in_col_major, usize height, usize
 
     const Plane res = llf_core(in_p, sigma, alpha, beta, num_intensity_levels, scratch.allocator());
     for (usize i = 0; i < n; ++i) out_col_major[i] = res.v[i];
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus local_laplacian_rgb(ArrayRef<f32> in_r, ArrayRef<f32> in_g, ArrayRef<f32> in_b,
-                                usize height, usize width, f32 sigma, f32 alpha, f32 beta,
-                                i32 num_intensity_levels, bool process_luminance,
-                                MutArrayRef<f32> out_r, MutArrayRef<f32> out_g,
-                                MutArrayRef<f32> out_b, Allocator* alloc) {
-    if (height == 0u || width == 0u || height > Limits<usize>::kMax / width ||
+Error local_laplacian_rgb(MatRef<f32> in_r_mat, MatRef<f32> in_g_mat, MatRef<f32> in_b_mat,
+                          f32 sigma, f32 alpha, f32 beta, i32 num_intensity_levels,
+                          bool process_luminance, MutMatRef<f32> out_r_mat,
+                          MutMatRef<f32> out_g_mat, MutMatRef<f32> out_b_mat, Allocator* alloc) {
+    const usize height = in_r_mat.rows();
+    const usize width = in_r_mat.cols();
+    if (in_r_mat.empty() || in_g_mat.rows() != height || in_g_mat.cols() != width ||
+        in_b_mat.rows() != height || in_b_mat.cols() != width || out_r_mat.rows() != height ||
+        out_r_mat.cols() != width || out_g_mat.rows() != height || out_g_mat.cols() != width ||
+        out_b_mat.rows() != height || out_b_mat.cols() != width ||
         !keel::is_finite(as<f64>(sigma)) || sigma < 0.0f ||
         !keel::is_finite(as<f64>(alpha)) || !(alpha > 0.0f) || !keel::is_finite(as<f64>(beta)) ||
         beta < 0.0f) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    const usize n = height * width;
-    if (in_r.size() < n || in_g.size() < n || in_b.size() < n || out_r.size() < n ||
-        out_g.size() < n || out_b.size() < n) {
-        return ImageStatus::kInvalidArgument;
-    }
+    const usize n = in_r_mat.size();
+    const f32* in_r = in_r_mat.data();
+    const f32* in_g = in_g_mat.data();
+    const f32* in_b = in_b_mat.data();
+    f32* out_r = out_r_mat.data();
+    f32* out_g = out_g_mat.data();
+    f32* out_b = out_b_mat.data();
 
     if ((alpha == 1.0f && beta == 1.0f) || (sigma == 0.0f && beta == 1.0f)) {
         for (usize i = 0; i < n; ++i) {
@@ -296,7 +302,7 @@ ImageStatus local_laplacian_rgb(ArrayRef<f32> in_r, ArrayRef<f32> in_g, ArrayRef
             out_g[i] = in_g[i];
             out_b[i] = in_b[i];
         }
-        return ImageStatus::kOk;
+        return Error::ok();
     }
 
     ArenaTemp scratch = get_scratch(alloc);
@@ -325,17 +331,15 @@ ImageStatus local_laplacian_rgb(ArrayRef<f32> in_r, ArrayRef<f32> in_g, ArrayRef
             out_g[i] = filt.v[i] * rg[i];
             out_b[i] = filt.v[i] * rb[i];
         }
-        return ImageStatus::kOk;
+        return Error::ok();
     }
 
-    const ImageStatus st_r = local_laplacian_gray(in_r, height, width, sigma, alpha, beta,
-                                                  num_intensity_levels, out_r, scratch.allocator());
-    if (st_r != ImageStatus::kOk) return st_r;
-    const ImageStatus st_g = local_laplacian_gray(in_g, height, width, sigma, alpha, beta,
-                                                  num_intensity_levels, out_g, scratch.allocator());
-    if (st_g != ImageStatus::kOk) return st_g;
-    return local_laplacian_gray(in_b, height, width, sigma, alpha, beta, num_intensity_levels,
-                                out_b, scratch.allocator());
+    KEEL_TRY(local_laplacian_gray(in_r_mat, sigma, alpha, beta, num_intensity_levels, out_r_mat,
+                                  scratch.allocator()));
+    KEEL_TRY(local_laplacian_gray(in_g_mat, sigma, alpha, beta, num_intensity_levels, out_g_mat,
+                                  scratch.allocator()));
+    return local_laplacian_gray(in_b_mat, sigma, alpha, beta, num_intensity_levels, out_b_mat,
+                                scratch.allocator());
 }
 
 } // namespace keel::image

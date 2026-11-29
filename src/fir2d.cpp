@@ -79,14 +79,16 @@ void conv2_full(ArrayRef<f64> a, usize ha, usize wa, ArrayRef<f64> b, usize hb, 
 
 } // namespace
 
-ImageStatus fsamp2_real(ArrayRef<f64> hd_col_major, usize h, usize w,
-                        MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    const usize n = h * w;
-    if (h == 0 || w == 0 || hd_col_major.size() != n || out_col_major.size() != n) {
-        return ImageStatus::kInvalidArgument;
+Error fsamp2(MatRef<f64> hd, MutMatRef<f64> out, Allocator* alloc) {
+    if (hd.empty() || out.rows() != hd.rows() || out.cols() != hd.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
+    const usize h = hd.rows();
+    const usize w = hd.cols();
+    const usize n = hd.size();
+    const ArrayRef<f64> hd_col_major(hd.data(), n);
+    MutArrayRef<f64> out_col_major(out.data(), n);
 
-    // 1. ifftshift (equivalent to rot90(fftshift(rot90(Hd, 2)), 2)).
     Array<c64> shifted(n, c64(0.0, 0.0), alloc);
     {
         const usize hh = h / 2;
@@ -100,53 +102,55 @@ ImageStatus fsamp2_real(ArrayRef<f64> hd_col_major, usize h, usize w,
         }
     }
 
-    // 2. 2-D inverse FFT -> real part -> fftshift -> rot90(h, 2).
     fft::ifft_2d_inplace(shifted.as_mut_ref(), h, w, fft::FftStorageOrder::ColMajor);
 
     Array<f64> real_part(n, 0.0, alloc);
     for (usize i = 0; i < n; ++i) real_part[i] = shifted[i].real();
     fft::fftshift_2d_inplace(real_part.as_mut_ref(), h, w, fft::FftStorageOrder::ColMajor);
     rot90_2(real_part.as_ref(), h, w, out_col_major);
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus fsamp2_complex(ArrayRef<c64> hd_col_major, usize h, usize w,
-                           MutArrayRef<c64> out_col_major, Allocator* alloc) {
-    if (h > 0 && w > Limits<usize>::kMax / h) return ImageStatus::kInvalidArgument;
-    const usize n = h * w;
-    if (h == 0 || w == 0 || hd_col_major.size() != n || out_col_major.size() != n) {
-        return ImageStatus::kInvalidArgument;
+Error fsamp2(MatRef<c64> hd, MutMatRef<c64> out, Allocator* alloc) {
+    if (hd.empty() || out.rows() != hd.rows() || out.cols() != hd.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
+    const usize h = hd.rows();
+    const usize w = hd.cols();
+    const usize n = hd.size();
+    const ArrayRef<c64> hd_col_major(hd.data(), n);
+    MutArrayRef<c64> out_col_major(out.data(), n);
 
     Array<c64> shifted(n, c64(0.0, 0.0), alloc);
     fft::ifftshift_2d(hd_col_major, shifted.as_mut_ref(), h, w, fft::FftStorageOrder::ColMajor);
     fft::ifft_2d_inplace(shifted.as_mut_ref(), h, w, fft::FftStorageOrder::ColMajor);
     fft::fftshift_2d_inplace(shifted.as_mut_ref(), h, w, fft::FftStorageOrder::ColMajor);
     rot90_2(shifted.as_ref(), h, w, out_col_major);
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus ftrans2(ArrayRef<f64> b, ArrayRef<f64> t_col_major, usize mt, usize nt,
-                    Array<f64>& out_col_major, usize& out_h, usize& out_w, Allocator* alloc) {
+Result<Kernel2D> ftrans2(ArrayRef<f64> b, MatRef<f64> t, Allocator* alloc) {
     const usize len = b.size();
-    if (len == 0 || (len % 2) == 0) return ImageStatus::kInvalidArgument;
+    if (len == 0 || (len % 2) == 0) return ErrorCode::InvalidArgument;
 
     bool all_zero = true;
     for (usize i = 0; i < len; ++i) {
-        if (!is_finite(b[i])) return ImageStatus::kInvalidArgument;
+        if (!is_finite(b[i])) return ErrorCode::InvalidArgument;
         if (b[i] != 0.0) {
             all_zero = false;
         }
     }
-    if (all_zero) return ImageStatus::kInvalidArgument;
+    if (all_zero) return ErrorCode::InvalidArgument;
 
     const f64 sqrt_eps = sqrt(Limits<f64>::kEpsilon);
     for (usize i = 0; i < len; ++i) {
-        if (!(abs(b[i] - b[len - 1 - i]) <= sqrt_eps)) return ImageStatus::kInvalidArgument;
+        if (!(abs(b[i] - b[len - 1 - i]) <= sqrt_eps)) return ErrorCode::InvalidArgument;
     }
 
+    usize mt = 0;
+    usize nt = 0;
     Array<f64> t_buf(alloc);
-    if (t_col_major.empty()) {
+    if (t.empty()) {
         mt = 3;
         nt = 3;
         t_buf.resize(9, 0.0);
@@ -160,16 +164,16 @@ ImageStatus ftrans2(ArrayRef<f64> b, ArrayRef<f64> t_col_major, usize mt, usize 
         t_buf[7] = 2.0 / 8.0;
         t_buf[8] = 1.0 / 8.0;
     } else {
-        if (mt == 0 || nt == 0 || t_col_major.size() != mt * nt) {
-            return ImageStatus::kInvalidArgument;
-        }
+        mt = t.rows();
+        nt = t.cols();
         bool t_zero = true;
         t_buf.resize(mt * nt, 0.0);
+        const f64* tp = t.data();
         for (usize i = 0; i < mt * nt; ++i) {
-            t_buf[i] = t_col_major[i];
+            t_buf[i] = tp[i];
             if (t_buf[i] != 0.0) t_zero = false;
         }
-        if (t_zero) return ImageStatus::kInvalidArgument;
+        if (t_zero) return ErrorCode::InvalidArgument;
     }
 
     const usize n = (len - 1) / 2;
@@ -180,12 +184,14 @@ ImageStatus ftrans2(ArrayRef<f64> b, ArrayRef<f64> t_col_major, usize mt, usize 
         a[k] = 2.0 * b[(k + shift) % len];
     }
 
+    Kernel2D res;
+    res.data = Array<f64>(alloc);
     if (n == 0) {
-        out_h = 1;
-        out_w = 1;
-        out_col_major.resize(1);
-        out_col_major[0] = a[0];
-        return ImageStatus::kOk;
+        res.rows = 1;
+        res.cols = 1;
+        res.data.resize(1);
+        res.data[0] = a[0];
+        return res;
     }
 
     const usize inset_r = (mt - 1) / 2;
@@ -241,29 +247,33 @@ ImageStatus ftrans2(ArrayRef<f64> b, ArrayRef<f64> t_col_major, usize mt, usize 
         wp1 = wp2;
     }
 
-    out_h = hh;
-    out_w = wh;
-    out_col_major.resize(hh * wh);
-    rot90_2(h_mat.as_ref(), hh, wh, out_col_major.as_mut_ref());
-    return ImageStatus::kOk;
+    res.rows = hh;
+    res.cols = wh;
+    res.data.resize(hh * wh);
+    rot90_2(h_mat.as_ref(), hh, wh, res.data.as_mut_ref());
+    return res;
 }
 
-ImageStatus fwind1_real(ArrayRef<f64> hd_col_major, usize hh, usize wh, ArrayRef<f64> win1,
-                        ArrayRef<f64> win2, MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    if (hh == 0 || wh == 0 || hd_col_major.size() != hh * wh) return ImageStatus::kInvalidArgument;
+Error fwind1(MatRef<f64> hd, ArrayRef<f64> win1, ArrayRef<f64> win2, MutMatRef<f64> out,
+             Allocator* alloc) {
+    if (hd.empty()) return Error{ErrorCode::InvalidArgument, 0};
+    const usize hh = hd.rows();
+    const usize wh = hd.cols();
+    const ArrayRef<f64> hd_col_major(hd.data(), hd.size());
     const usize n = win1.size();
-    if (n < 2) return ImageStatus::kInvalidArgument;
+    if (n < 2) return Error{ErrorCode::InvalidArgument, 0};
 
     const usize m_out = win2.empty() ? n : win2.size();
     const usize n_out = n;
-    if (out_col_major.size() != m_out * n_out) return ImageStatus::kInvalidArgument;
+    if (out.rows() != m_out || out.cols() != n_out) return Error{ErrorCode::InvalidArgument, 0};
+    f64* out_col_major = out.data();
 
     Array<f64> w_mat(m_out * n_out, 0.0, alloc);
     if (win2.empty()) {
         const f64 sqrt_eps = sqrt(Limits<f64>::kEpsilon);
         for (usize i = 0; i < n; ++i) {
             if (!is_finite(win1[i]) || !(abs(win1[i] - win1[n - 1 - i]) <= sqrt_eps)) {
-                return ImageStatus::kInvalidArgument;
+                return Error{ErrorCode::InvalidArgument, 0};
             }
         }
         Array<f64> t(n, 0.0, alloc);
@@ -294,22 +304,27 @@ ImageStatus fwind1_real(ArrayRef<f64> hd_col_major, usize hh, usize wh, ArrayRef
     }
 
     Array<f64> h(m_out * n_out, 0.0, alloc);
-    (void)fsamp2_real(hd_used, m_out, n_out, h.as_mut_ref(), alloc);
+    (void)fsamp2(MatRef<f64>(hd_used, m_out, n_out), MutMatRef<f64>(h.as_mut_ref(), m_out, n_out),
+                 alloc);
     for (usize i = 0; i < m_out * n_out; ++i) {
         out_col_major[i] = h[i] * w_mat[i];
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus fwind1_complex(ArrayRef<c64> hd_col_major, usize hh, usize wh, ArrayRef<c64> win1,
-                           ArrayRef<c64> win2, MutArrayRef<c64> out_col_major, Allocator* alloc) {
-    if (hh == 0 || wh == 0 || hd_col_major.size() != hh * wh) return ImageStatus::kInvalidArgument;
+Error fwind1(MatRef<c64> hd, ArrayRef<c64> win1, ArrayRef<c64> win2, MutMatRef<c64> out,
+             Allocator* alloc) {
+    if (hd.empty()) return Error{ErrorCode::InvalidArgument, 0};
+    const usize hh = hd.rows();
+    const usize wh = hd.cols();
+    const ArrayRef<c64> hd_col_major(hd.data(), hd.size());
     const usize n = win1.size();
-    if (n < 2) return ImageStatus::kInvalidArgument;
+    if (n < 2) return Error{ErrorCode::InvalidArgument, 0};
 
     const usize m_out = win2.empty() ? n : win2.size();
     const usize n_out = n;
-    if (out_col_major.size() != m_out * n_out) return ImageStatus::kInvalidArgument;
+    if (out.rows() != m_out || out.cols() != n_out) return Error{ErrorCode::InvalidArgument, 0};
+    c64* out_col_major = out.data();
 
     Array<c64> w_mat(m_out * n_out, c64(0.0, 0.0), alloc);
     if (win2.empty()) {
@@ -317,7 +332,7 @@ ImageStatus fwind1_complex(ArrayRef<c64> hd_col_major, usize hh, usize wh, Array
         for (usize i = 0; i < n; ++i) {
             if (!is_finite(win1[i].real()) || !is_finite(win1[i].imag()) ||
                 !(abs(win1[i] - win1[n - 1 - i]) <= sqrt_eps)) {
-                return ImageStatus::kInvalidArgument;
+                return Error{ErrorCode::InvalidArgument, 0};
             }
         }
         Array<f64> t(n, 0.0, alloc);
@@ -349,18 +364,22 @@ ImageStatus fwind1_complex(ArrayRef<c64> hd_col_major, usize hh, usize wh, Array
     }
 
     Array<c64> h(m_out * n_out, c64(0.0, 0.0), alloc);
-    (void)fsamp2_complex(hd_used, m_out, n_out, h.as_mut_ref(), alloc);
+    (void)fsamp2(MatRef<c64>(hd_used, m_out, n_out), MutMatRef<c64>(h.as_mut_ref(), m_out, n_out),
+                 alloc);
     for (usize i = 0; i < m_out * n_out; ++i) {
         out_col_major[i] = h[i] * w_mat[i];
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus fwind2_real(ArrayRef<f64> hd_col_major, usize hh, usize wh,
-                        ArrayRef<f64> win_col_major, usize hw, usize ww,
-                        MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    if (hh == 0 || wh == 0 || hd_col_major.size() != hh * wh) return ImageStatus::kInvalidArgument;
-    if (hw == 0 || ww == 0 || win_col_major.size() != hw * ww) return ImageStatus::kInvalidArgument;
+Error fwind2(MatRef<f64> hd, MatRef<f64> win, MutMatRef<f64> out, Allocator* alloc) {
+    if (hd.empty() || win.empty()) return Error{ErrorCode::InvalidArgument, 0};
+    const usize hh = hd.rows();
+    const usize wh = hd.cols();
+    const usize hw = win.rows();
+    const usize ww = win.cols();
+    const ArrayRef<f64> hd_col_major(hd.data(), hd.size());
+    const ArrayRef<f64> win_col_major(win.data(), win.size());
 
     Array<f64> w_outer(alloc);
     ArrayRef<f64> w_ref = win_col_major;
@@ -378,7 +397,8 @@ ImageStatus fwind2_real(ArrayRef<f64> hd_col_major, usize hh, usize wh,
         }
         w_ref = w_outer.as_ref();
     }
-    if (out_col_major.size() != mw * nw) return ImageStatus::kInvalidArgument;
+    if (out.rows() != mw || out.cols() != nw) return Error{ErrorCode::InvalidArgument, 0};
+    f64* out_col_major = out.data();
 
     Array<f64> hd_interp(alloc);
     ArrayRef<f64> hd_used = hd_col_major;
@@ -389,18 +409,21 @@ ImageStatus fwind2_real(ArrayRef<f64> hd_col_major, usize hh, usize wh,
     }
 
     Array<f64> h(mw * nw, 0.0, alloc);
-    (void)fsamp2_real(hd_used, mw, nw, h.as_mut_ref(), alloc);
+    (void)fsamp2(MatRef<f64>(hd_used, mw, nw), MutMatRef<f64>(h.as_mut_ref(), mw, nw), alloc);
     for (usize i = 0; i < mw * nw; ++i) {
         out_col_major[i] = h[i] * w_ref[i];
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus fwind2_complex(ArrayRef<c64> hd_col_major, usize hh, usize wh,
-                           ArrayRef<c64> win_col_major, usize hw, usize ww,
-                           MutArrayRef<c64> out_col_major, Allocator* alloc) {
-    if (hh == 0 || wh == 0 || hd_col_major.size() != hh * wh) return ImageStatus::kInvalidArgument;
-    if (hw == 0 || ww == 0 || win_col_major.size() != hw * ww) return ImageStatus::kInvalidArgument;
+Error fwind2(MatRef<c64> hd, MatRef<c64> win, MutMatRef<c64> out, Allocator* alloc) {
+    if (hd.empty() || win.empty()) return Error{ErrorCode::InvalidArgument, 0};
+    const usize hh = hd.rows();
+    const usize wh = hd.cols();
+    const usize hw = win.rows();
+    const usize ww = win.cols();
+    const ArrayRef<c64> hd_col_major(hd.data(), hd.size());
+    const ArrayRef<c64> win_col_major(win.data(), win.size());
 
     Array<c64> w_outer(alloc);
     ArrayRef<c64> w_ref = win_col_major;
@@ -418,7 +441,8 @@ ImageStatus fwind2_complex(ArrayRef<c64> hd_col_major, usize hh, usize wh,
         }
         w_ref = w_outer.as_ref();
     }
-    if (out_col_major.size() != mw * nw) return ImageStatus::kInvalidArgument;
+    if (out.rows() != mw || out.cols() != nw) return Error{ErrorCode::InvalidArgument, 0};
+    c64* out_col_major = out.data();
 
     Array<c64> hd_interp(alloc);
     ArrayRef<c64> hd_used = hd_col_major;
@@ -429,11 +453,11 @@ ImageStatus fwind2_complex(ArrayRef<c64> hd_col_major, usize hh, usize wh,
     }
 
     Array<c64> h(mw * nw, c64(0.0, 0.0), alloc);
-    (void)fsamp2_complex(hd_used, mw, nw, h.as_mut_ref(), alloc);
+    (void)fsamp2(MatRef<c64>(hd_used, mw, nw), MutMatRef<c64>(h.as_mut_ref(), mw, nw), alloc);
     for (usize i = 0; i < mw * nw; ++i) {
         out_col_major[i] = h[i] * w_ref[i];
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
 } // namespace keel::image

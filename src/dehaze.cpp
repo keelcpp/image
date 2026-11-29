@@ -296,14 +296,15 @@ void global_stretching_inplace(MutArrayRef<f32> img, usize npix, usize channels,
 
 } // namespace
 
-ImageStatus box_filter_2d_replicate(ArrayRef<f64> in_col_major, usize height, usize width,
-                                    i32 filter_size, MutArrayRef<f64> out_col_major,
-                                    Allocator* alloc) {
-    const usize n = height * width;
-    if (in_col_major.size() != n || out_col_major.size() != n) {
-        return ImageStatus::kInvalidArgument;
+Error box_filter_2d_replicate(MatRef<f64> in, i32 filter_size, MutMatRef<f64> out,
+                              Allocator* alloc) {
+    if (in.empty() || out.rows() != in.rows() || out.cols() != in.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (height == 0 || width == 0) return ImageStatus::kOk;
+    const usize height = in.rows();
+    const usize width = in.cols();
+    const f64* in_col_major = in.data();
+    f64* out_col_major = out.data();
     if (filter_size <= 0) filter_size = 3;
     if ((filter_size % 2) == 0) filter_size += 1;
 
@@ -343,25 +344,29 @@ ImageStatus box_filter_2d_replicate(ArrayRef<f64> in_col_major, usize height, us
             out_col_major[dst_col + as<usize>(r)] = sum * inv_area;
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus guided_filter_gray(ArrayRef<f64> img_col_major, ArrayRef<f64> guide_col_major,
-                               usize height, usize width, i32 nhood, f64 eps,
-                               MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    const usize n = height * width;
-    if (img_col_major.size() != n || out_col_major.size() != n) {
-        return ImageStatus::kInvalidArgument;
+Error guided_filter_gray(MatRef<f64> img, MatRef<f64> guide, i32 nhood, f64 eps,
+                         MutMatRef<f64> out, Allocator* alloc) {
+    if (img.empty() || out.rows() != img.rows() || out.cols() != img.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (!guide_col_major.empty() && guide_col_major.size() != n) {
-        return ImageStatus::kInvalidArgument;
+    const usize height = img.rows();
+    const usize width = img.cols();
+    const usize n = img.size();
+    if (!guide.empty() && (guide.rows() != height || guide.cols() != width)) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     if (nhood <= 0 || (nhood % 2) == 0 || !is_finite(eps) || eps < 0.0) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (height == 0 || width == 0) return ImageStatus::kOk;
 
-    ArrayRef<f64> g = guide_col_major.empty() ? img_col_major : guide_col_major;
+    const MatRef<f64> g_mat = guide.empty() ? img : guide;
+    const f64* g = g_mat.data();
+    const f64* img_col_major = img.data();
+    f64* out_col_major = out.data();
+
     Array<f64> ii(n, 0.0, alloc);
     Array<f64> ip(n, 0.0, alloc);
     for (usize i = 0; i < n; ++i) {
@@ -373,10 +378,14 @@ ImageStatus guided_filter_gray(ArrayRef<f64> img_col_major, ArrayRef<f64> guide_
     Array<f64> mean_p(n, 0.0, alloc);
     Array<f64> corr_i(n, 0.0, alloc);
     Array<f64> corr_ip(n, 0.0, alloc);
-    (void)box_filter_2d_replicate(g, height, width, nhood, mean_i.as_mut_ref(), alloc);
-    (void)box_filter_2d_replicate(img_col_major, height, width, nhood, mean_p.as_mut_ref(), alloc);
-    (void)box_filter_2d_replicate(ii.as_ref(), height, width, nhood, corr_i.as_mut_ref(), alloc);
-    (void)box_filter_2d_replicate(ip.as_ref(), height, width, nhood, corr_ip.as_mut_ref(), alloc);
+    (void)box_filter_2d_replicate(g_mat, nhood, MutMatRef<f64>(mean_i.as_mut_ref(), height, width),
+                                  alloc);
+    (void)box_filter_2d_replicate(img, nhood, MutMatRef<f64>(mean_p.as_mut_ref(), height, width),
+                                  alloc);
+    (void)box_filter_2d_replicate(MatRef<f64>(ii.as_ref(), height, width), nhood,
+                                  MutMatRef<f64>(corr_i.as_mut_ref(), height, width), alloc);
+    (void)box_filter_2d_replicate(MatRef<f64>(ip.as_ref(), height, width), nhood,
+                                  MutMatRef<f64>(corr_ip.as_mut_ref(), height, width), alloc);
 
     Array<f64> a_buf(n, 0.0, alloc);
     Array<f64> b_buf(n, 0.0, alloc);
@@ -393,48 +402,55 @@ ImageStatus guided_filter_gray(ArrayRef<f64> img_col_major, ArrayRef<f64> guide_
 
     Array<f64> mean_a(n, 0.0, alloc);
     Array<f64> mean_b(n, 0.0, alloc);
-    (void)box_filter_2d_replicate(a_buf.as_ref(), height, width, nhood, mean_a.as_mut_ref(), alloc);
-    (void)box_filter_2d_replicate(b_buf.as_ref(), height, width, nhood, mean_b.as_mut_ref(), alloc);
+    (void)box_filter_2d_replicate(MatRef<f64>(a_buf.as_ref(), height, width), nhood,
+                                  MutMatRef<f64>(mean_a.as_mut_ref(), height, width), alloc);
+    (void)box_filter_2d_replicate(MatRef<f64>(b_buf.as_ref(), height, width), nhood,
+                                  MutMatRef<f64>(mean_b.as_mut_ref(), height, width), alloc);
 
     for (usize i = 0; i < n; ++i) {
         out_col_major[i] = mean_a[i] * g[i] + mean_b[i];
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus dehaze(ArrayRef<f32> in_planar_col_major, usize height, usize width, usize channels,
-                   f64 amount, DehazeMethod method, ArrayRef<f32> atm_override,
-                   DehazeContrast contrast, f64 boost_amount,
-                   MutArrayRef<f32> out_planar_col_major,
-                   MutArrayRef<f64> out_thickness_col_major, MutArrayRef<f64> out_atm,
-                   Allocator* alloc) {
-    if (height == 0 || width == 0 || (channels != 1 && channels != 3)) {
-        return ImageStatus::kInvalidArgument;
+Error dehaze(VolRef<f32> in_planar, const DehazeOptionsF32& opts, MutVolRef<f32> out_planar,
+             MutMatRef<f32> out_thickness, MutArrayRef<f32> out_atm, Allocator* alloc) {
+    if (in_planar.empty() || out_planar.extent(0) != in_planar.extent(0) ||
+        out_planar.extent(1) != in_planar.extent(1) ||
+        out_planar.extent(2) != in_planar.extent(2)) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    const usize height = in_planar.extent(0);
+    const usize width = in_planar.extent(1);
+    const usize channels = in_planar.extent(2);
+    if (channels != 1 && channels != 3) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     const usize npix = height * width;
-    if (in_planar_col_major.size() != npix * channels ||
-        out_planar_col_major.size() != npix * channels) {
-        return ImageStatus::kInvalidArgument;
-    }
+    const f64 amount = as<f64>(opts.amount);
+    const f64 boost_amount = as<f64>(opts.boost_amount);
     if (!is_finite(amount) || amount < 0.0 || amount > 1.0 || !is_finite(boost_amount)) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (!atm_override.empty()) {
-        if (atm_override.size() != channels) return ImageStatus::kInvalidArgument;
+    if (!opts.atm_override.empty()) {
+        if (opts.atm_override.size() != channels) return Error{ErrorCode::InvalidArgument, 0};
         for (usize p = 0; p < channels; ++p) {
-            if (!is_finite(as<f64>(atm_override[p])) || atm_override[p] < 0.0f) {
-                return ImageStatus::kInvalidArgument;
+            if (!is_finite(as<f64>(opts.atm_override[p])) || opts.atm_override[p] < 0.0f) {
+                return Error{ErrorCode::InvalidArgument, 0};
             }
         }
     }
-    if (!out_thickness_col_major.empty() && out_thickness_col_major.size() != npix) {
-        return ImageStatus::kInvalidArgument;
+    if (!out_thickness.empty() &&
+        (out_thickness.rows() != height || out_thickness.cols() != width)) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     if (!out_atm.empty() && out_atm.size() != channels) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
 
-    // Clamp working copy to [0, 1].
+    const f32* in_planar_col_major = in_planar.data();
+    MutArrayRef<f32> out_planar_col_major(out_planar.data(), out_planar.size());
+
     Array<f32> img(npix * channels, 0.0f, alloc);
     for (usize i = 0; i < npix * channels; ++i) {
         const f32 v = in_planar_col_major[i];
@@ -442,9 +458,9 @@ ImageStatus dehaze(ArrayRef<f32> in_planar_col_major, usize height, usize width,
     }
 
     f32 atm[3] = {0.0f, 0.0f, 0.0f};
-    const bool has_atm = !atm_override.empty();
+    const bool has_atm = !opts.atm_override.empty();
     if (has_atm) {
-        for (usize p = 0; p < channels; ++p) atm[p] = atm_override[p];
+        for (usize p = 0; p < channels; ++p) atm[p] = opts.atm_override[p];
     }
 
     i32 patch_size = as<i32>(ceil(as<f64>(min(height, width)) / 400.0 * 15.0));
@@ -453,15 +469,16 @@ ImageStatus dehaze(ArrayRef<f32> in_planar_col_major, usize height, usize width,
     Array<f32> tmap(npix, 0.0f, alloc);
     f64 omega = 0.9;
 
-    if (method == DehazeMethod::kSimpleDcp) {
+    if (opts.method == DehazeMethod::SimpleDcp) {
         if (!has_atm) simpledcp_atm_light(img.as_ref(), height, width, channels, atm, alloc);
         Array<f32> mp(npix, 0.0f, alloc);
         min_across_planes(img.as_ref(), npix, channels, mp.as_mut_ref());
         Array<f64> t_in(npix, 0.0, alloc);
         Array<f64> t_out(npix, 0.0, alloc);
         for (usize i = 0; i < npix; ++i) t_in[i] = as<f64>(1.0f - mp[i]);
-        (void)guided_filter_gray(t_in.as_ref(), t_in.as_ref(), height, width, 5, 0.01,
-                                 t_out.as_mut_ref(), alloc);
+        const MatRef<f64> t_in_m(t_in.as_ref(), height, width);
+        (void)guided_filter_gray(t_in_m, t_in_m, 5, 0.01,
+                                 MutMatRef<f64>(t_out.as_mut_ref(), height, width), alloc);
         for (usize i = 0; i < npix; ++i) {
             tmap[i] = clamp(as<f32>(t_out[i]), 0.0f, 1.0f);
         }
@@ -484,7 +501,6 @@ ImageStatus dehaze(ArrayRef<f32> in_planar_col_major, usize height, usize width,
             }
             norm_i[i] = m;
         }
-        // imopen(norm_i, se) = imdilate(imerode(norm_i, se), se)
         Array<f32> eroded(npix, 0.0f, alloc);
         Array<f32> opened(npix, 0.0f, alloc);
         morph_square_f32<true>(norm_i.as_ref(), height, width, patch_size, eroded.as_mut_ref(),
@@ -507,28 +523,27 @@ ImageStatus dehaze(ArrayRef<f32> in_planar_col_major, usize height, usize width,
         i32 radius = as<i32>(ceil(as<f64>(min(height, width)) / 50.0));
         if (radius < 1) radius = 1;
         const i32 nhood = 2 * radius + 1;
-        (void)guided_filter_gray(t_in.as_ref(), guide.as_ref(), height, width, nhood, 1e-4,
-                                 t_out.as_mut_ref(), alloc);
+        (void)guided_filter_gray(MatRef<f64>(t_in.as_ref(), height, width),
+                                 MatRef<f64>(guide.as_ref(), height, width), nhood, 1e-4,
+                                 MutMatRef<f64>(t_out.as_mut_ref(), height, width), alloc);
         for (usize i = 0; i < npix; ++i) {
             tmap[i] = clamp(as<f32>(t_out[i]), 0.0f, 1.0f);
         }
         omega = 0.95;
     }
 
-    // Thickness map T = 1 - tmap.
-    Array<f64> thick(npix, 0.0, alloc);
+    Array<f32> thick(npix, 0.0f, alloc);
     for (usize i = 0; i < npix; ++i) {
-        const f64 tv = 1.0 - as<f64>(tmap[i]);
+        const f32 tv = 1.0f - tmap[i];
         thick[i] = tv;
-        if (!out_thickness_col_major.empty()) out_thickness_col_major[i] = tv;
+        if (!out_thickness.empty()) out_thickness.data()[i] = tv;
     }
     if (!out_atm.empty()) {
-        for (usize p = 0; p < channels; ++p) out_atm[p] = as<f64>(atm[p]);
+        for (usize p = 0; p < channels; ++p) out_atm[p] = atm[p];
     }
 
-    // Recover radiance.
     constexpr f32 kT0 = 0.1f;
-    const f32 famount = as<f32>(amount);
+    const f32 famount = opts.amount;
     const f32 fomega = as<f32>(omega);
     for (usize i = 0; i < npix; ++i) {
         const f32 t = tmap[i];
@@ -543,13 +558,12 @@ ImageStatus dehaze(ArrayRef<f32> in_planar_col_major, usize height, usize width,
         }
     }
 
-    // Post-processing.
-    if (contrast == DehazeContrast::kGlobal) {
+    if (opts.contrast == DehazeContrast::Global) {
         global_stretching_inplace(out_planar_col_major, npix, channels, alloc);
-    } else if (contrast == DehazeContrast::kBoost) {
-        const f32 fboost = as<f32>((boost_amount > 0.0) ? boost_amount : 0.1);
+    } else if (opts.contrast == DehazeContrast::Boost) {
+        const f32 fboost = (opts.boost_amount > 0.0f) ? opts.boost_amount : 0.1f;
         for (usize i = 0; i < npix; ++i) {
-            const f32 g = 1.0f + famount * fboost * as<f32>(thick[i]);
+            const f32 g = 1.0f + famount * fboost * thick[i];
             for (usize p = 0; p < channels; ++p) {
                 out_planar_col_major[p * npix + i] =
                     clamp(out_planar_col_major[p * npix + i] * g, 0.0f, 1.0f);
@@ -557,7 +571,71 @@ ImageStatus dehaze(ArrayRef<f32> in_planar_col_major, usize height, usize width,
         }
     }
 
-    return ImageStatus::kOk;
+    return Error::ok();
+}
+
+Error dehaze(VolRef<f64> in_planar, const DehazeOptions& opts, MutVolRef<f64> out_planar,
+             MutMatRef<f64> out_thickness, MutArrayRef<f64> out_atm, Allocator* alloc) {
+    if (in_planar.empty() || out_planar.extent(0) != in_planar.extent(0) ||
+        out_planar.extent(1) != in_planar.extent(1) ||
+        out_planar.extent(2) != in_planar.extent(2)) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    const usize h = in_planar.extent(0);
+    const usize w = in_planar.extent(1);
+    const usize ch = in_planar.extent(2);
+    if (!is_finite(opts.amount) || opts.amount < 0.0 || opts.amount > 1.0 ||
+        !is_finite(opts.boost_amount)) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    if (!out_thickness.empty() && (out_thickness.rows() != h || out_thickness.cols() != w)) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    if (!out_atm.empty() && out_atm.size() != ch) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+
+    Array<f32> in32(in_planar.size(), 0.0f, alloc);
+    for (usize i = 0; i < in_planar.size(); ++i) in32[i] = as<f32>(in_planar.data()[i]);
+
+    Array<f32> atm_ov32(alloc);
+    if (!opts.atm_override.empty()) {
+        atm_ov32.resize(opts.atm_override.size(), 0.0f);
+        for (usize i = 0; i < opts.atm_override.size(); ++i) {
+            if (!is_finite(opts.atm_override[i]) || opts.atm_override[i] < 0.0) {
+                return Error{ErrorCode::InvalidArgument, 0};
+            }
+            atm_ov32[i] = as<f32>(opts.atm_override[i]);
+        }
+    }
+
+    DehazeOptionsF32 opts32;
+    opts32.amount = as<f32>(opts.amount);
+    opts32.method = opts.method;
+    opts32.atm_override = atm_ov32.as_ref();
+    opts32.contrast = opts.contrast;
+    opts32.boost_amount = as<f32>(opts.boost_amount);
+
+    Array<f32> out32(out_planar.size(), 0.0f, alloc);
+    Array<f32> thick32(out_thickness.empty() ? 0u : (h * w), 0.0f, alloc);
+    f32 atm32[3] = {0.0f, 0.0f, 0.0f};
+    MutMatRef<f32> thick_ref = out_thickness.empty()
+                                   ? MutMatRef<f32>{}
+                                   : MutMatRef<f32>(thick32.as_mut_ref(), h, w);
+    MutArrayRef<f32> atm_ref =
+        out_atm.empty() ? MutArrayRef<f32>{} : MutArrayRef<f32>(atm32, ch);
+
+    KEEL_TRY(dehaze(VolRef<f32>(in32.as_ref(), h, w, ch), opts32,
+                    MutVolRef<f32>(out32.as_mut_ref(), h, w, ch), thick_ref, atm_ref, alloc));
+
+    for (usize i = 0; i < out_planar.size(); ++i) out_planar.data()[i] = as<f64>(out32[i]);
+    if (!out_thickness.empty()) {
+        for (usize i = 0; i < h * w; ++i) out_thickness.data()[i] = as<f64>(thick32[i]);
+    }
+    if (!out_atm.empty()) {
+        for (usize p = 0; p < ch; ++p) out_atm[p] = as<f64>(atm32[p]);
+    }
+    return Error::ok();
 }
 
 } // namespace keel::image

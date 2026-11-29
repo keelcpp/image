@@ -6,25 +6,24 @@
 
 namespace keel::image {
 
-ImageStatus graycomatrix(ArrayRef<f64> img_col_major, usize height, usize width, i32 num_levels,
-                         i32 off_r, i32 off_c, f64 g_low, f64 g_high, bool symmetric,
-                         MutArrayRef<f64> out_glcm_col_major, Allocator* alloc) {
-    if (num_levels < 2 || !keel::is_finite(g_low) || !keel::is_finite(g_high) ||
+Error graycomatrix(MatRef<f64> img, i32 num_levels, i32 off_r, i32 off_c, f64 g_low, f64 g_high,
+                   bool symmetric, MutMatRef<f64> out_glcm, Allocator* alloc) {
+    if (img.empty() || num_levels < 2 || !keel::is_finite(g_low) || !keel::is_finite(g_high) ||
         !(g_high > g_low)) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if ((height > 0 && width > Limits<usize>::kMax / height) ||
-        as<usize>(num_levels) > Limits<usize>::kMax / as<usize>(num_levels)) {
-        return ImageStatus::kInvalidArgument;
-    }
-    const usize npix = height * width;
     const usize nl = as<usize>(num_levels);
-    if (img_col_major.size() < npix || out_glcm_col_major.size() < nl * nl) {
-        return ImageStatus::kInvalidArgument;
+    if (out_glcm.rows() != nl || out_glcm.cols() != nl) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
 
+    const usize height = img.rows();
+    const usize width = img.cols();
+    const usize npix = img.size();
+    const f64* img_col_major = img.data();
+    f64* out_glcm_col_major = out_glcm.data();
+
     for (usize i = 0; i < nl * nl; ++i) out_glcm_col_major[i] = 0.0;
-    if (npix == 0u) return ImageStatus::kOk;
 
     ArenaTemp scratch = get_scratch(alloc);
     Array<i32> q(npix, -1, scratch.allocator());
@@ -63,21 +62,23 @@ ImageStatus graycomatrix(ArrayRef<f64> img_col_major, usize height, usize width,
             }
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus graycoprops(ArrayRef<f64> glcm_col_major, usize num_levels, GlcmProps& out) noexcept {
-    if (num_levels == 0u || num_levels > Limits<usize>::kMax / num_levels ||
-        glcm_col_major.size() < num_levels * num_levels) {
-        return ImageStatus::kInvalidArgument;
+Result<GlcmProps> graycoprops(MatRef<f64> glcm) noexcept {
+    if (glcm.empty() || glcm.rows() != glcm.cols()) {
+        return ErrorCode::InvalidArgument;
     }
+    const usize num_levels = glcm.rows();
+    const f64* glcm_col_major = glcm.data();
+
     f64 total = 0.0;
     for (usize i = 0; i < num_levels * num_levels; ++i) {
         const f64 c = glcm_col_major[i];
-        if (!(c >= 0.0) || !keel::is_finite(c)) return ImageStatus::kInvalidArgument;
+        if (!(c >= 0.0) || !keel::is_finite(c)) return ErrorCode::InvalidArgument;
         total += c;
     }
-    if (!(total > 0.0)) return ImageStatus::kInvalidArgument;
+    if (!(total > 0.0)) return ErrorCode::InvalidArgument;
 
     f64 mu_i = 0.0;
     f64 mu_j = 0.0;
@@ -124,11 +125,12 @@ ImageStatus graycoprops(ArrayRef<f64> glcm_col_major, usize num_levels, GlcmProp
         correlation = Limits<f64>::quiet_nan();
     }
 
+    GlcmProps out;
     out.contrast = contrast;
     out.correlation = correlation;
     out.energy = energy;
     out.homogeneity = homogeneity;
-    return ImageStatus::kOk;
+    return out;
 }
 
 } // namespace keel::image

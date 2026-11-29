@@ -40,23 +40,23 @@ inline f64 k_lanczos3(f64 x) noexcept {
 
 inline void resolve_kernel(ResizeKernel k, KernelFn& fn, f64& width) noexcept {
     switch (k) {
-        case ResizeKernel::kBox:
+        case ResizeKernel::Box:
             fn = k_box;
             width = 1.0;
             return;
-        case ResizeKernel::kTriangle:
+        case ResizeKernel::Triangle:
             fn = k_triangle;
             width = 2.0;
             return;
-        case ResizeKernel::kCubic:
+        case ResizeKernel::Cubic:
             fn = k_cubic;
             width = 4.0;
             return;
-        case ResizeKernel::kLanczos2:
+        case ResizeKernel::Lanczos2:
             fn = k_lanczos2;
             width = 4.0;
             return;
-        case ResizeKernel::kLanczos3:
+        case ResizeKernel::Lanczos3:
             fn = k_lanczos3;
             width = 6.0;
             return;
@@ -161,20 +161,25 @@ inline f64 snap_near_int(f64 v) noexcept {
 
 } // namespace
 
-ImageStatus resize_2d(ArrayRef<f64> in_col_major, usize in_h, usize in_w, usize channels,
-                      usize out_h, usize out_w, f64 scale_y, f64 scale_x, ResizeKernel kernel,
-                      bool antialias, MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    if (mul3_overflows(in_h, in_w, channels) || mul3_overflows(out_h, out_w, channels)) {
-        return ImageStatus::kInvalidArgument;
+Error resize_2d(VolRef<f64> in, const Resize2DOptions& opts, MutVolRef<f64> out, Allocator* alloc) {
+    if (in.empty() || out.empty() || in.extent(2) != out.extent(2)) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (in_col_major.size() != in_h * in_w * channels) return ImageStatus::kInvalidArgument;
-    if (out_col_major.size() != out_h * out_w * channels) return ImageStatus::kInvalidArgument;
-    if (out_h == 0 || out_w == 0 || channels == 0) return ImageStatus::kOk;
-    if (in_h == 0 || in_w == 0) return ImageStatus::kInvalidArgument;
+    const usize in_h = in.extent(0);
+    const usize in_w = in.extent(1);
+    const usize channels = in.extent(2);
+    const usize out_h = out.extent(0);
+    const usize out_w = out.extent(1);
+    const f64 scale_y = (opts.scale_y > 0.0) ? opts.scale_y : (as<f64>(out_h) / as<f64>(in_h));
+    const f64 scale_x = (opts.scale_x > 0.0) ? opts.scale_x : (as<f64>(out_w) / as<f64>(in_w));
+    const ResizeKernel kernel = opts.kernel;
+    const bool antialias = opts.antialias;
     if (!is_finite(scale_y) || !is_finite(scale_x) || !(scale_y > 0.0) || !(scale_x > 0.0)) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
 
+    ArrayRef<f64> in_col_major(in.data(), in.size());
+    MutArrayRef<f64> out_col_major(out.data(), out.size());
     Array<f64> src_copy(alloc);
     ArrayRef<f64> src = in_col_major;
     if (out_col_major.data() == in_col_major.data()) {
@@ -183,7 +188,7 @@ ImageStatus resize_2d(ArrayRef<f64> in_col_major, usize in_h, usize in_w, usize 
         src = src_copy.as_ref();
     }
 
-    if (kernel == ResizeKernel::kNearest) {
+    if (kernel == ResizeKernel::Nearest) {
         const f64 sx = as<f64>(in_w) / as<f64>(out_w);
         const f64 sy = as<f64>(in_h) / as<f64>(out_h);
         const i32 ih = as<i32>(in_h);
@@ -206,7 +211,7 @@ ImageStatus resize_2d(ArrayRef<f64> in_col_major, usize in_h, usize in_w, usize 
                 }
             }
         }
-        return ImageStatus::kOk;
+        return Error::ok();
     }
 
     KernelFn fn = nullptr;
@@ -246,25 +251,31 @@ ImageStatus resize_2d(ArrayRef<f64> in_col_major, usize in_h, usize in_w, usize 
             }
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus resize_3d(ArrayRef<f64> in_col_major, usize in_r, usize in_c, usize in_d,
-                      usize out_r, usize out_c, usize out_d, f64 scale_y, f64 scale_x,
-                      f64 scale_z, ResizeKernel kernel, bool antialias,
-                      MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    if (mul3_overflows(in_r, in_c, in_d) || mul3_overflows(out_r, out_c, out_d)) {
-        return ImageStatus::kInvalidArgument;
+Error resize_3d(VolRef<f64> in, const Resize3DOptions& opts, MutVolRef<f64> out, Allocator* alloc) {
+    if (in.empty() || out.empty()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (in_col_major.size() != in_r * in_c * in_d) return ImageStatus::kInvalidArgument;
-    if (out_col_major.size() != out_r * out_c * out_d) return ImageStatus::kInvalidArgument;
-    if (out_r == 0 || out_c == 0 || out_d == 0) return ImageStatus::kOk;
-    if (in_r == 0 || in_c == 0 || in_d == 0) return ImageStatus::kInvalidArgument;
+    const usize in_r = in.extent(0);
+    const usize in_c = in.extent(1);
+    const usize in_d = in.extent(2);
+    const usize out_r = out.extent(0);
+    const usize out_c = out.extent(1);
+    const usize out_d = out.extent(2);
+    const f64 scale_y = (opts.scale_y > 0.0) ? opts.scale_y : (as<f64>(out_r) / as<f64>(in_r));
+    const f64 scale_x = (opts.scale_x > 0.0) ? opts.scale_x : (as<f64>(out_c) / as<f64>(in_c));
+    const f64 scale_z = (opts.scale_z > 0.0) ? opts.scale_z : (as<f64>(out_d) / as<f64>(in_d));
+    const ResizeKernel kernel = opts.kernel;
+    const bool antialias = opts.antialias;
     if (!is_finite(scale_y) || !is_finite(scale_x) || !is_finite(scale_z) ||
         !(scale_y > 0.0) || !(scale_x > 0.0) || !(scale_z > 0.0)) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
 
+    ArrayRef<f64> in_col_major(in.data(), in.size());
+    MutArrayRef<f64> out_col_major(out.data(), out.size());
     Array<f64> src_copy(alloc);
     ArrayRef<f64> src = in_col_major;
     if (out_col_major.data() == in_col_major.data()) {
@@ -277,7 +288,7 @@ ImageStatus resize_3d(ArrayRef<f64> in_col_major, usize in_r, usize in_c, usize 
     const i32 ic = as<i32>(in_c);
     const i32 id = as<i32>(in_d);
 
-    if (kernel == ResizeKernel::kNearest) {
+    if (kernel == ResizeKernel::Nearest) {
         auto u_coord = [](f64 o1, f64 sc) noexcept {
             return o1 / sc + 0.5 * (1.0 - 1.0 / sc);
         };
@@ -296,7 +307,7 @@ ImageStatus resize_3d(ArrayRef<f64> in_col_major, usize in_r, usize in_c, usize 
                 }
             }
         }
-        return ImageStatus::kOk;
+        return Error::ok();
     }
 
     KernelFn fn = nullptr;
@@ -352,15 +363,12 @@ ImageStatus resize_3d(ArrayRef<f64> in_col_major, usize in_r, usize in_c, usize 
             }
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-void rotate_2d_dims(usize in_h, usize in_w, f64 angle_deg, bool crop, usize& out_h,
-                    usize& out_w) noexcept {
+ImageDims2D rotate_2d_dims(usize in_h, usize in_w, f64 angle_deg, bool crop) noexcept {
     if (!is_finite(angle_deg)) {
-        out_h = in_h;
-        out_w = in_w;
-        return;
+        return ImageDims2D{in_h, in_w};
     }
     f64 a = fmod(angle_deg, 360.0);
     if (a < 0.0) a += 360.0;
@@ -369,14 +377,10 @@ void rotate_2d_dims(usize in_h, usize in_w, f64 angle_deg, bool crop, usize& out
         const i32 k = as<i32>(((kk % 4) + 4) % 4);
         const usize hl = (k % 2 == 0) ? in_h : in_w;
         const usize wl = (k % 2 == 0) ? in_w : in_h;
-        out_h = crop ? in_h : hl;
-        out_w = crop ? in_w : wl;
-        return;
+        return ImageDims2D{crop ? in_h : hl, crop ? in_w : wl};
     }
     if (crop) {
-        out_h = in_h;
-        out_w = in_w;
-        return;
+        return ImageDims2D{in_h, in_w};
     }
     const f64 rad = angle_deg * (kPi / 180.0);
     const f64 co = cos(rad);
@@ -385,10 +389,11 @@ void rotate_2d_dims(usize in_h, usize in_w, f64 angle_deg, bool crop, usize& out
     const f64 wd = as<f64>(in_w);
     const f64 raw_h = abs(hd * co) + abs(wd * si);
     const f64 raw_w = abs(wd * co) + abs(hd * si);
-    out_h = as<usize>(ceil(snap_near_int(raw_h)));
-    out_w = as<usize>(ceil(snap_near_int(raw_w)));
+    usize out_h = as<usize>(ceil(snap_near_int(raw_h)));
+    usize out_w = as<usize>(ceil(snap_near_int(raw_w)));
     if (out_h < 1) out_h = 1;
     if (out_w < 1) out_w = 1;
+    return ImageDims2D{out_h, out_w};
 }
 
 inline f64 keys_cubic_weight(f64 t) noexcept {
@@ -431,17 +436,18 @@ inline f64 sample_bicubic(ArrayRef<f64> in, usize in_h, usize in_w, usize in_off
     return sum;
 }
 
-ImageStatus rotate_2d(ArrayRef<f64> in_col_major, usize in_h, usize in_w, usize channels,
-                      f64 angle_deg, RotateInterp interp, bool crop, MutArrayRef<f64> out_col_major,
-                      usize out_h, usize out_w) noexcept {
-    if (!is_finite(angle_deg) || mul3_overflows(in_h, in_w, channels) ||
-        mul3_overflows(out_h, out_w, channels)) {
-        return ImageStatus::kInvalidArgument;
+Error rotate_2d(VolRef<f64> in, f64 angle_deg, RotateInterp interp, bool crop,
+                MutVolRef<f64> out) noexcept {
+    if (!is_finite(angle_deg) || in.empty() || out.empty() || in.extent(2) != out.extent(2)) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (in_col_major.size() != in_h * in_w * channels) return ImageStatus::kInvalidArgument;
-    if (out_col_major.size() != out_h * out_w * channels) return ImageStatus::kInvalidArgument;
-    if (out_h == 0 || out_w == 0 || channels == 0) return ImageStatus::kOk;
-    if (in_h == 0 || in_w == 0) return ImageStatus::kInvalidArgument;
+    const usize in_h = in.extent(0);
+    const usize in_w = in.extent(1);
+    const usize channels = in.extent(2);
+    const usize out_h = out.extent(0);
+    const usize out_w = out.extent(1);
+    const ArrayRef<f64> in_col_major(in.data(), in.size());
+    MutArrayRef<f64> out_col_major(out.data(), out.size());
 
     f64 a = fmod(angle_deg, 360.0);
     if (a < 0.0) a += 360.0;
@@ -485,7 +491,7 @@ ImageStatus rotate_2d(ArrayRef<f64> in_col_major, usize in_h, usize in_w, usize 
                 }
             }
         }
-        return ImageStatus::kOk;
+        return Error::ok();
     }
 
     const f64 rad = angle_deg * (kPi / 180.0);
@@ -506,11 +512,11 @@ ImageStatus rotate_2d(ArrayRef<f64> in_col_major, usize in_h, usize in_w, usize 
                 const f64 xs = co * dx - si * dy + cx_in;
                 const f64 ys = si * dx + co * dy + cy_in;
                 f64 v = 0.0;
-                if (interp == RotateInterp::kNearest) {
+                if (interp == RotateInterp::Nearest) {
                     const i32 yi = round_half_to_even_i32(ys);
                     const i32 xi = round_half_to_even_i32(xs);
                     v = sample_zero_oob(in_col_major, in_h, in_w, in_off, yi, xi);
-                } else if (interp == RotateInterp::kBicubic) {
+                } else if (interp == RotateInterp::Bicubic) {
                     v = sample_bicubic(in_col_major, in_h, in_w, in_off, ys, xs);
                 } else {
                     v = sample_bilinear(in_col_major, in_h, in_w, in_off, ys, xs);
@@ -519,25 +525,19 @@ ImageStatus rotate_2d(ArrayRef<f64> in_col_major, usize in_h, usize in_w, usize 
             }
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus rotate_2d(ArrayRef<f64> in_col_major, usize in_h, usize in_w, usize channels,
-                      f64 angle_deg, bool nearest, bool crop, MutArrayRef<f64> out_col_major,
-                      usize out_h, usize out_w) noexcept {
-    return rotate_2d(in_col_major, in_h, in_w, channels, angle_deg,
-                     nearest ? RotateInterp::kNearest : RotateInterp::kBilinear, crop,
-                     out_col_major, out_h, out_w);
-}
-
-ImageStatus translate_2d(ArrayRef<f64> in_col_major, usize h, usize w, usize channels, f64 dx,
-                         f64 dy, MutArrayRef<f64> out_col_major) noexcept {
-    if (!is_finite(dx) || !is_finite(dy) || mul3_overflows(h, w, channels)) {
-        return ImageStatus::kInvalidArgument;
+Error translate_2d(VolRef<f64> in, f64 dx, f64 dy, MutVolRef<f64> out) noexcept {
+    if (!is_finite(dx) || !is_finite(dy) || in.empty() || out.extent(0) != in.extent(0) ||
+        out.extent(1) != in.extent(1) || out.extent(2) != in.extent(2)) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (in_col_major.size() != h * w * channels) return ImageStatus::kInvalidArgument;
-    if (out_col_major.size() != h * w * channels) return ImageStatus::kInvalidArgument;
-    if (h == 0 || w == 0 || channels == 0) return ImageStatus::kOk;
+    const usize h = in.extent(0);
+    const usize w = in.extent(1);
+    const usize channels = in.extent(2);
+    const ArrayRef<f64> in_col_major(in.data(), in.size());
+    MutArrayRef<f64> out_col_major(out.data(), out.size());
 
     for (usize c = 0; c < channels; ++c) {
         const usize off = c * h * w;
@@ -549,17 +549,22 @@ ImageStatus translate_2d(ArrayRef<f64> in_col_major, usize h, usize w, usize cha
             }
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus pyramid_reduce_2d(ArrayRef<f64> in_col_major, usize h, usize w, usize channels,
-                              MutArrayRef<f64> out_col_major, Allocator* alloc) {
+Error pyramid_reduce_2d(VolRef<f64> in, MutVolRef<f64> out, Allocator* alloc) {
     static constexpr f64 kBurt[5] = {1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0};
+    if (in.empty()) return Error{ErrorCode::InvalidArgument, 0};
+    const usize h = in.extent(0);
+    const usize w = in.extent(1);
+    const usize channels = in.extent(2);
     const usize out_h = (h + 1) / 2;
     const usize out_w = (w + 1) / 2;
-    if (in_col_major.size() != h * w * channels) return ImageStatus::kInvalidArgument;
-    if (out_col_major.size() != out_h * out_w * channels) return ImageStatus::kInvalidArgument;
-    if (h == 0 || w == 0 || channels == 0) return ImageStatus::kOk;
+    if (out.extent(0) != out_h || out.extent(1) != out_w || out.extent(2) != channels) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    const ArrayRef<f64> in_col_major(in.data(), in.size());
+    MutArrayRef<f64> out_col_major(out.data(), out.size());
 
     const i32 ih = as<i32>(h);
     const i32 iw = as<i32>(w);
@@ -590,17 +595,22 @@ ImageStatus pyramid_reduce_2d(ArrayRef<f64> in_col_major, usize h, usize w, usiz
             }
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus pyramid_expand_2d(ArrayRef<f64> in_col_major, usize h, usize w, usize channels,
-                              MutArrayRef<f64> out_col_major, Allocator* alloc) {
+Error pyramid_expand_2d(VolRef<f64> in, MutVolRef<f64> out, Allocator* alloc) {
     static constexpr f64 kBurt[5] = {1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0};
-    const usize out_h = h > 0 ? (2 * h - 1) : 0;
-    const usize out_w = w > 0 ? (2 * w - 1) : 0;
-    if (in_col_major.size() != h * w * channels) return ImageStatus::kInvalidArgument;
-    if (out_col_major.size() != out_h * out_w * channels) return ImageStatus::kInvalidArgument;
-    if (h == 0 || w == 0 || channels == 0) return ImageStatus::kOk;
+    if (in.empty()) return Error{ErrorCode::InvalidArgument, 0};
+    const usize h = in.extent(0);
+    const usize w = in.extent(1);
+    const usize channels = in.extent(2);
+    const usize out_h = 2 * h - 1;
+    const usize out_w = 2 * w - 1;
+    if (out.extent(0) != out_h || out.extent(1) != out_w || out.extent(2) != channels) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    const ArrayRef<f64> in_col_major(in.data(), in.size());
+    MutArrayRef<f64> out_col_major(out.data(), out.size());
 
     const i32 oh = as<i32>(out_h);
     const i32 ow = as<i32>(out_w);
@@ -640,7 +650,7 @@ ImageStatus pyramid_expand_2d(ArrayRef<f64> in_col_major, usize h, usize w, usiz
             }
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
 } // namespace keel::image

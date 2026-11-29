@@ -21,14 +21,127 @@ void check_true(bool cond, const char* expr, i32 line) {
 
 void check_near(f64 actual, f64 expected, f64 tol, const char* expr, i32 line) {
     if (!(keel::abs(actual - expected) <= tol)) {
-        keel::eprintln("FAIL line %d: %s (actual=%.15g, expected=%.15g, tol=%.15g)",
-                       line, expr, actual, expected, tol);
+        keel::eprintln("FAIL line %d: %s (actual=%.15g, expected=%.15g, tol=%.15g)", line, expr,
+                       actual, expected, tol);
         ++g_failures;
     }
 }
 
 #define CHECK(cond) check_true((cond), #cond, __LINE__)
 #define CHECK_NEAR(a, e, t) check_near((a), (e), (t), #a " ~= " #e, __LINE__)
+
+template <typename T>
+MatRef<T> mref(ArrayRef<T> a, usize h, usize w) noexcept {
+    return MatRef<T>(a, h, w);
+}
+template <typename T, usize N>
+MatRef<T> mref(const T (&a)[N], usize h, usize w) noexcept {
+    return MatRef<T>(ArrayRef<T>(a, N), h, w);
+}
+template <typename T>
+MatRef<T> mref(const Array<T>& a, usize h, usize w) noexcept {
+    return MatRef<T>(a.as_ref(), h, w);
+}
+template <typename T>
+MutMatRef<T> mmref(MutArrayRef<T> a, usize h, usize w) noexcept {
+    return MutMatRef<T>(a, h, w);
+}
+template <typename T, usize N>
+MutMatRef<T> mmref(T (&a)[N], usize h, usize w) noexcept {
+    return MutMatRef<T>(MutArrayRef<T>(a, N), h, w);
+}
+template <typename T>
+MutMatRef<T> mmref(Array<T>& a, usize h, usize w) noexcept {
+    return MutMatRef<T>(a.as_mut_ref(), h, w);
+}
+template <typename T>
+im::VolRef<T> vref(ArrayRef<T> a, usize h, usize w, usize d) noexcept {
+    return im::VolRef<T>(a, h, w, d);
+}
+template <typename T, usize N>
+im::VolRef<T> vref(const T (&a)[N], usize h, usize w, usize d) noexcept {
+    return im::VolRef<T>(ArrayRef<T>(a, N), h, w, d);
+}
+template <typename T>
+im::VolRef<T> vref(const Array<T>& a, usize h, usize w, usize d) noexcept {
+    return im::VolRef<T>(a.as_ref(), h, w, d);
+}
+template <typename T>
+im::MutVolRef<T> mvref(MutArrayRef<T> a, usize h, usize w, usize d) noexcept {
+    return im::MutVolRef<T>(a, h, w, d);
+}
+template <typename T, usize N>
+im::MutVolRef<T> mvref(T (&a)[N], usize h, usize w, usize d) noexcept {
+    return im::MutVolRef<T>(MutArrayRef<T>(a, N), h, w, d);
+}
+template <typename T>
+im::MutVolRef<T> mvref(Array<T>& a, usize h, usize w, usize d) noexcept {
+    return im::MutVolRef<T>(a.as_mut_ref(), h, w, d);
+}
+
+void test_raster_bridge() {
+    // Mock types matching keel::imagefile::ImageView / MutImageView / Image 1-for-1
+    enum class MockSampleType : u8 {
+        U8 = 0,
+        U16 = 1,
+        U32 = 2,
+        I8 = 3,
+        I16 = 4,
+        I32 = 5,
+        F32 = 6,
+        F64 = 7,
+    };
+    struct MockImageView {
+        u32 width = 0;
+        u32 height = 0;
+        u16 channels = 0;
+        MockSampleType sample_type = MockSampleType::U8;
+        usize stride = 0;
+        ByteRef pixels;
+        usize row_stride_bytes() const noexcept { return stride; }
+    };
+    struct MockImage {
+        u32 width = 0;
+        u32 height = 0;
+        u16 channels = 0;
+        MockSampleType sample_type = MockSampleType::U8;
+        Array<u8> pixels;
+    };
+
+    // 2x3 RGB image with 2 bytes row padding (stride = 3*3 + 2 = 11 bytes)
+    // Row 0: (255,0,128), (0,255,64), (10,20,30)
+    // Row 1: (50,100,150), (200,210,220), (255,255,255)
+    const u8 raw[22] = {
+        255, 0,   128, 0,   255, 64,  10,  20,  30,  99, 99,
+        50,  100, 150, 200, 210, 220, 255, 255, 255, 77, 77,
+    };
+    MockImageView view{3, 2, 3, MockSampleType::U8, 11, ByteRef(raw, 22)};
+    Array<f64> planar(2 * 3 * 3, 0.0);
+    CHECK(im::image_to_planar_f64(view, mvref(planar, 2, 3, 3)).is_ok());
+    // Col-major: pixel (r=0, c=0, ch=0) -> 255/255 = 1.0; (r=1, c=0, ch=0) -> 50/255
+    CHECK_NEAR(planar[0], 1.0, 1e-12);
+    CHECK_NEAR(planar[1], 50.0 / 255.0, 1e-12);
+    // (r=0, c=1, ch=1) -> idx = 1*6 + 1*2 + 0 = 8 -> 255/255 = 1.0
+    CHECK_NEAR(planar[8], 1.0, 1e-12);
+
+    auto roundtrip_res = im::planar_f64_to_image<MockImage>(vref(planar, 2, 3, 3),
+                                                            im::PixelSampleType::U8, true);
+    CHECK(roundtrip_res.is_ok());
+    const MockImage& rt = roundtrip_res.value();
+    CHECK(rt.width == 3 && rt.height == 2 && rt.channels == 3 && rt.pixels.size() == 18);
+    CHECK(rt.pixels[0] == 255 && rt.pixels[1] == 0 && rt.pixels[2] == 128);
+    CHECK(rt.pixels[9] == 50 && rt.pixels[10] == 100 && rt.pixels[11] == 150);
+    CHECK(rt.pixels[17] == 255);
+
+    // f32 planar roundtrip
+    Array<f32> planar32(2 * 3 * 3, 0.0f);
+    CHECK(im::image_to_planar_f32(view, mvref(planar32, 2, 3, 3)).is_ok());
+    Array<u8> raw32_out(18, u8{0});
+    CHECK(im::planar_f32_to_interleaved(vref(planar32, 2, 3, 3), 0, im::PixelSampleType::U8,
+                                        raw32_out.as_mut_ref(), true)
+              .is_ok());
+    CHECK(raw32_out[0] == 255 && raw32_out[9] == 50 && raw32_out[17] == 255);
+}
 
 void test_color() {
     // RGB <-> HSV roundtrip
@@ -38,8 +151,8 @@ void test_color() {
     f64 c0[4]{}, c1[4]{}, c2[4]{};
     f64 r2[4]{}, g2[4]{}, b2[4]{};
 
-    CHECK(img::rgb_to_hsv_planar(r, g, b, c0, c1, c2) == img::ImageStatus::kOk);
-    CHECK(img::hsv_to_rgb_planar(c0, c1, c2, r2, g2, b2) == img::ImageStatus::kOk);
+    CHECK(img::rgb_to_hsv_planar(r, g, b, c0, c1, c2).is_ok());
+    CHECK(img::hsv_to_rgb_planar(c0, c1, c2, r2, g2, b2).is_ok());
     for (usize i = 0; i < 4; ++i) {
         CHECK_NEAR(r2[i], r[i], 1e-13);
         CHECK_NEAR(g2[i], g[i], 1e-13);
@@ -47,8 +160,8 @@ void test_color() {
     }
 
     // RGB <-> YCbCr roundtrip
-    CHECK(img::rgb_to_ycbcr_planar(r, g, b, c0, c1, c2) == img::ImageStatus::kOk);
-    CHECK(img::ycbcr_to_rgb_planar(c0, c1, c2, r2, g2, b2) == img::ImageStatus::kOk);
+    CHECK(img::rgb_to_ycbcr_planar(r, g, b, c0, c1, c2).is_ok());
+    CHECK(img::ycbcr_to_rgb_planar(c0, c1, c2, r2, g2, b2).is_ok());
     for (usize i = 0; i < 4; ++i) {
         CHECK_NEAR(r2[i], r[i], 1e-12);
         CHECK_NEAR(g2[i], g[i], 1e-12);
@@ -56,8 +169,8 @@ void test_color() {
     }
 
     // RGB <-> Lab roundtrip
-    CHECK(img::rgb_to_lab_planar(r, g, b, c0, c1, c2) == img::ImageStatus::kOk);
-    CHECK(img::lab_to_rgb_planar(c0, c1, c2, r2, g2, b2) == img::ImageStatus::kOk);
+    CHECK(img::rgb_to_lab_planar(r, g, b, c0, c1, c2).is_ok());
+    CHECK(img::lab_to_rgb_planar(c0, c1, c2, r2, g2, b2).is_ok());
     for (usize i = 0; i < 4; ++i) {
         CHECK_NEAR(r2[i], r[i], 1e-5);
         CHECK_NEAR(g2[i], g[i], 1e-5);
@@ -70,16 +183,16 @@ void test_color() {
     CHECK_NEAR(white_lab.c1, 0.0, 1e-2);
     CHECK_NEAR(white_lab.c2, 0.0, 1e-2);
 
-    // Grayscale u8 & f64
+    // Grayscale u8 & f64 (overloaded rgb_to_gray_planar)
     f64 gray[4]{};
-    CHECK(img::rgb_to_gray_planar(r, g, b, gray) == img::ImageStatus::kOk);
+    CHECK(img::rgb_to_gray_planar(r, g, b, gray).is_ok());
     CHECK_NEAR(gray[3], 0.5, 1e-14);
 
     const u8 ru[2] = {255, 100};
     const u8 gu[2] = {255, 100};
     const u8 bu[2] = {255, 100};
     u8 gray_u[2]{};
-    CHECK(img::rgb_to_gray_u8_planar(ru, gu, bu, gray_u) == img::ImageStatus::kOk);
+    CHECK(img::rgb_to_gray_planar(ru, gu, bu, gray_u).is_ok());
     CHECK(gray_u[0] == 255);
     CHECK(gray_u[1] == 100);
 }
@@ -97,7 +210,7 @@ void test_quality() {
 
     // Gaussian kernel normalization & symmetry
     f64 k[25]{};
-    CHECK(img::gaussian_kernel_2d(5, 5, 1.0, k) == img::ImageStatus::kOk);
+    CHECK(img::gaussian_kernel_2d(1.0, mmref(k, 5, 5)).is_ok());
     f64 ksum = 0.0;
     for (usize i = 0; i < 25; ++i) ksum += k[i];
     CHECK_NEAR(ksum, 1.0, 1e-14);
@@ -115,9 +228,12 @@ void test_quality() {
             im2[c * H + r] = keel::clamp(v + 0.1 * ((r & 1u) ? 1.0 : -1.0), 0.0, 1.0);
         }
     }
-    CHECK_NEAR(img::ssim(im1, im1, H, W, 1.0), 1.0, 1e-12);
-    const f64 s = img::ssim(im1, im2, H, W, 1.0);
-    CHECK(s > 0.0 && s < 1.0);
+    const auto s_ident = img::ssim(mref(im1, H, W), mref(im1, H, W), 1.0);
+    CHECK(s_ident.is_ok());
+    CHECK_NEAR(s_ident.value(), 1.0, 1e-12);
+    const auto s = img::ssim(mref(im1, H, W), mref(im2, H, W), 1.0);
+    CHECK(s.is_ok());
+    CHECK(s.value() > 0.0 && s.value() < 1.0);
 }
 
 void test_threshold() {
@@ -125,7 +241,9 @@ void test_threshold() {
     f64 counts[256]{};
     counts[20] = 500.0;
     counts[200] = 500.0;
-    const img::OtsuResult o = img::otsu_threshold(counts);
+    const auto o_res = img::otsu_threshold(counts);
+    CHECK(o_res.is_ok());
+    const img::OtsuResult o = o_res.value();
     // All thresholds t in [20, 199] tie for max sigma_b^2 -> mean is (20 + 199)/2 = 109.5
     CHECK_NEAR(o.bin_level, 109.5, 1e-12);
     CHECK_NEAR(o.threshold, 109.5 / 255.0, 1e-12);
@@ -134,7 +252,7 @@ void test_threshold() {
     // Histogram test
     const f64 vals[4] = {0.0, 0.5, 1.0, 1.0};
     f64 h[3]{};
-    CHECK(img::histogram(vals, 0.0, 1.0, h) == img::ImageStatus::kOk);
+    CHECK(img::histogram(vals, 0.0, 1.0, h).is_ok());
     CHECK_NEAR(h[0], 1.0, 1e-15);
     CHECK_NEAR(h[1], 1.0, 1e-15);
     CHECK_NEAR(h[2], 2.0, 1e-15);
@@ -145,8 +263,9 @@ void test_demosaic_and_texture() {
     f64 mosaic[6 * 6]{};
     for (usize i = 0; i < 36; ++i) mosaic[i] = 100.0;
     f64 r[36]{}, g[36]{}, b[36]{};
-    CHECK(im::demosaic_mhc(mosaic, 6, 6, im::BayerPattern::kRggb, 255.0, r, g, b) ==
-          im::ImageStatus::kOk);
+    CHECK(im::demosaic_mhc(mref(mosaic, 6, 6), im::BayerPattern::Rggb, 255.0, mmref(r, 6, 6),
+                           mmref(g, 6, 6), mmref(b, 6, 6))
+              .is_ok());
     for (usize i = 0; i < 36; ++i) {
         CHECK_NEAR(r[i], 100.0, 1e-12);
         CHECK_NEAR(g[i], 100.0, 1e-12);
@@ -159,14 +278,15 @@ void test_demosaic_and_texture() {
         for (usize r_i = 0; r_i < 4; ++r_i)
             chk[r_i + c * 4] = ((r_i + c) % 2 == 0) ? 0.0 : 1.0;
     f64 glcm[4]{};
-    CHECK(im::graycomatrix(chk, 4, 4, 2, 0, 1, 0.0, 1.0, true, glcm) == im::ImageStatus::kOk);
+    CHECK(im::graycomatrix(mref(chk, 4, 4), 2, 0, 1, 0.0, 1.0, true, mmref(glcm, 2, 2)).is_ok());
     CHECK_NEAR(glcm[0], 0.0, 1e-12);
     CHECK_NEAR(glcm[1], 12.0, 1e-12);
     CHECK_NEAR(glcm[2], 12.0, 1e-12);
     CHECK_NEAR(glcm[3], 0.0, 1e-12);
 
-    im::GlcmProps props;
-    CHECK(im::graycoprops(glcm, 2, props) == im::ImageStatus::kOk);
+    const auto props_res = im::graycoprops(mref(glcm, 2, 2));
+    CHECK(props_res.is_ok());
+    const im::GlcmProps& props = props_res.value();
     CHECK_NEAR(props.contrast, 1.0, 1e-12);
     CHECK_NEAR(props.correlation, -1.0, 1e-12);
     CHECK_NEAR(props.energy, 0.5, 1e-12);
@@ -179,9 +299,9 @@ void test_chromadapt_and_filters() {
     const f64 in_g[2] = {0.4, 0.6};
     const f64 in_b[2] = {0.7, 0.3};
     f64 out_r[2]{}, out_g[2]{}, out_b[2]{};
-    CHECK(im::chromadapt_planar(in_r, in_g, in_b, {1.0, 1.0, 1.0}, im::ChromAdaptMethod::kBradford,
-                                im::RgbColorSpace::kSrgb, out_r, out_g, out_b) ==
-          im::ImageStatus::kOk);
+    CHECK(im::chromadapt_planar(in_r, in_g, in_b, {1.0, 1.0, 1.0}, im::ChromAdaptMethod::Bradford,
+                                im::RgbColorSpace::Srgb, out_r, out_g, out_b)
+              .is_ok());
     for (usize i = 0; i < 2; ++i) {
         CHECK_NEAR(out_r[i], in_r[i], 1e-6);
         CHECK_NEAR(out_g[i], in_g[i], 1e-6);
@@ -190,10 +310,10 @@ void test_chromadapt_and_filters() {
 
     // 3D filter kernels: Gaussian sums to 1, Laplacian & LoG sum to 0
     f64 g3[27]{}, l3[27]{}, log3[27]{}, s3[27]{};
-    CHECK(im::fspecial3_gaussian(3, 3, 3, 1.0, 1.0, 1.0, g3) == im::ImageStatus::kOk);
-    CHECK(im::fspecial3_laplacian(0.2, 0.1, l3) == im::ImageStatus::kOk);
-    CHECK(im::fspecial3_log(3, 3, 3, 1.0, 1.0, 1.0, log3) == im::ImageStatus::kOk);
-    CHECK(im::fspecial3_gradient(true, im::Axis3D::kX, s3) == im::ImageStatus::kOk);
+    CHECK(im::fspecial3_gaussian(1.0, 1.0, 1.0, mvref(g3, 3, 3, 3)).is_ok());
+    CHECK(im::fspecial3_laplacian(0.2, 0.1, mvref(l3, 3, 3, 3)).is_ok());
+    CHECK(im::fspecial3_log(1.0, 1.0, 1.0, mvref(log3, 3, 3, 3)).is_ok());
+    CHECK(im::fspecial3_gradient(true, im::Axis3D::X, mvref(s3, 3, 3, 3)).is_ok());
     f64 sg = 0.0, sl = 0.0, slog = 0.0;
     for (usize i = 0; i < 27; ++i) {
         sg += g3[i];
@@ -204,10 +324,9 @@ void test_chromadapt_and_filters() {
     CHECK_NEAR(sl, 0.0, 1e-12);
     CHECK_NEAR(slog, 0.0, 1e-12);
 
-    keel::Array<f64> ell;
-    usize eh = 0, ew = 0, ep = 0;
-    CHECK(im::fspecial3_ellipsoid(2.0, 2.0, 2.0, ell, eh, ew, ep) == im::ImageStatus::kOk);
-    CHECK(eh == 5 && ew == 5 && ep == 5);
+    const auto ell = im::fspecial3_ellipsoid(2.0, 2.0, 2.0);
+    CHECK(ell.is_ok());
+    CHECK(ell.value().height == 5 && ell.value().width == 5 && ell.value().depth == 5);
 
     // fwind2 unit DC gain
     f64 hd[9]{}, win[9]{}, h2[9]{};
@@ -215,7 +334,7 @@ void test_chromadapt_and_filters() {
         hd[i] = 1.0;
         win[i] = 1.0;
     }
-    CHECK(im::fwind2(hd, win, 3, 3, h2) == im::ImageStatus::kOk);
+    CHECK(im::fwind2(mref(hd, 3, 3), mref(win, 3, 3), mmref(h2, 3, 3)).is_ok());
     f64 sh2 = 0.0;
     for (usize i = 0; i < 9; ++i) sh2 += h2[i];
     CHECK_NEAR(sh2, 1.0, 1e-12);
@@ -225,17 +344,19 @@ void test_chromadapt_and_filters() {
     for (usize r = 0; r < 16; ++r) line_img[r + 8 * 16] = 1.0;
     const f64 thick[1] = {4.0};
     f64 vessel[16 * 16]{};
-    CHECK(im::fibermetric_2d(line_img, 16, 16, thick, 0.01, true, vessel) == im::ImageStatus::kOk);
+    CHECK(im::fibermetric_2d(mref(line_img, 16, 16), thick, 0.01, true, mmref(vessel, 16, 16))
+              .is_ok());
     CHECK(vessel[8 + 8 * 16] > 0.5);
     CHECK(vessel[8 + 0 * 16] < 0.05);
 
-    // Local Laplacian filter: identity (alpha=1, beta=1) and detail-preserving on ramp
+    // Local Laplacian filter: detail-preserving on ramp
     f32 ramp[16 * 16]{}, llf_out[16 * 16]{};
     for (usize c = 0; c < 16; ++c)
         for (usize r = 0; r < 16; ++r)
             ramp[r + c * 16] = keel::as<f32>(c) / 15.0f;
-    CHECK(im::local_laplacian_gray(ramp, 16, 16, 0.2f, 0.5f, 1.0f, 8, llf_out) ==
-          im::ImageStatus::kOk);
+    CHECK(im::local_laplacian_gray(mref(ramp, 16, 16), 0.2f, 0.5f, 1.0f, 8,
+                                   mmref(llf_out, 16, 16))
+              .is_ok());
     CHECK(llf_out[8 + 15 * 16] > llf_out[8 + 0 * 16]);
 }
 
@@ -244,51 +365,57 @@ void test_illum_geom_fir2d_dehaze() {
     const f64 r[4] = {0.2, 0.4, 0.6, 0.8};
     const f64 g[4] = {0.1, 0.2, 0.3, 0.4};
     const f64 b[4] = {0.05, 0.1, 0.15, 0.2};
-    im::Color3 iw{}, ig{}, ip{};
-    CHECK(im::illumwhite_planar(r, g, b, {}, 0.0, iw) == im::ImageStatus::kOk);
-    CHECK_NEAR(iw.c0, 0.8, 1e-12);
-    CHECK_NEAR(iw.c1, 0.4, 1e-12);
-    CHECK_NEAR(iw.c2, 0.2, 1e-12);
 
-    CHECK(im::illumgray_planar(r, g, b, {}, 0.0, 0.0, 1.0, ig) == im::ImageStatus::kOk);
-    CHECK_NEAR(ig.c0, 0.5, 1e-12);
-    CHECK_NEAR(ig.c1, 0.25, 1e-12);
-    CHECK_NEAR(ig.c2, 0.125, 1e-12);
+    const auto iw_res = im::illumwhite_planar(r, g, b, {}, 0.0);
+    CHECK(iw_res.is_ok());
+    CHECK_NEAR(iw_res.value().c0, 0.8, 1e-12);
+    CHECK_NEAR(iw_res.value().c1, 0.4, 1e-12);
+    CHECK_NEAR(iw_res.value().c2, 0.2, 1e-12);
 
-    CHECK(im::illumpca_planar(r, g, b, {}, 50.0, ip) == im::ImageStatus::kOk);
-    // Direction should be proportional to (4, 2, 1) / sqrt(21).
-    CHECK_NEAR(ip.c0 / ip.c2, 4.0, 1e-6);
-    CHECK_NEAR(ip.c1 / ip.c2, 2.0, 1e-6);
+    const auto ig_res = im::illumgray_planar(r, g, b, {}, 0.0, 0.0, 1.0);
+    CHECK(ig_res.is_ok());
+    CHECK_NEAR(ig_res.value().c0, 0.5, 1e-12);
+    CHECK_NEAR(ig_res.value().c1, 0.25, 1e-12);
+    CHECK_NEAR(ig_res.value().c2, 0.125, 1e-12);
+
+    const auto ip_res = im::illumpca_planar(r, g, b, {}, 50.0);
+    CHECK(ip_res.is_ok());
+    CHECK_NEAR(ip_res.value().c0 / ip_res.value().c2, 4.0, 1e-6);
+    CHECK_NEAR(ip_res.value().c1 / ip_res.value().c2, 2.0, 1e-6);
 
     const im::Color3 lab1{50.0, 2.6772, -79.7751};
     const im::Color3 lab2{50.0, 0.0, -82.7485};
     CHECK_NEAR(im::delta_e_94(lab1, lab1), 0.0, 1e-12);
     CHECK_NEAR(im::delta_e_2000(lab1, lab1), 0.0, 1e-12);
-    // Sharma-Wu-Dalal (2005) pair 1 reference value ~2.0425.
     CHECK_NEAR(im::delta_e_2000(lab1, lab2), 2.0425, 1e-3);
 
     // 2. resize_2d / resize_3d / rotate_2d / translate_2d / pyramid_reduce/expand
     f64 img4[4 * 4]{};
     for (usize i = 0; i < 16; ++i) img4[i] = 3.5;
     f64 res8[8 * 8]{};
-    CHECK(im::resize_2d(img4, 4, 4, 1, 8, 8, 2.0, 2.0, im::ResizeKernel::kCubic, true, res8) ==
-          im::ImageStatus::kOk);
+    CHECK(im::resize_2d(mref(img4, 4, 4),
+                        im::Resize2DOptions{2.0, 2.0, im::ResizeKernel::Cubic, true},
+                        mmref(res8, 8, 8))
+              .is_ok());
     CHECK_NEAR(res8[0], 3.5, 1e-12);
     CHECK_NEAR(res8[63], 3.5, 1e-12);
 
     f64 vol2[2 * 2 * 2]{1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0};
     f64 vol4[4 * 4 * 4]{};
-    CHECK(im::resize_3d(vol2, 2, 2, 2, 4, 4, 4, 2.0, 2.0, 2.0, im::ResizeKernel::kLanczos2, true,
-                        vol4) == im::ImageStatus::kOk);
+    CHECK(im::resize_3d(vref(vol2, 2, 2, 2),
+                        im::Resize3DOptions{2.0, 2.0, 2.0, im::ResizeKernel::Lanczos2, true},
+                        mvref(vol4, 4, 4, 4))
+              .is_ok());
     CHECK_NEAR(vol4[0], 1.0, 1e-12);
 
-    usize rh = 0, rw = 0;
-    im::rotate_2d_dims(3, 5, 90.0, false, rh, rw);
-    CHECK(rh == 5 && rw == 3);
+    const im::ImageDims2D rdims = im::rotate_2d_dims(3, 5, 90.0, false);
+    CHECK(rdims.height == 5 && rdims.width == 3);
     f64 rect[3 * 5]{};
     for (usize i = 0; i < 15; ++i) rect[i] = keel::as<f64>(i + 1);
     f64 rot90[5 * 3]{};
-    CHECK(im::rotate_2d(rect, 3, 5, 1, 90.0, true, false, rot90, rh, rw) == im::ImageStatus::kOk);
+    CHECK(im::rotate_2d(mref(rect, 3, 5), 90.0, im::RotateInterp::Bilinear, false,
+                        mmref(rot90, rdims.height, rdims.width))
+              .is_ok());
     CHECK_NEAR(rot90[0], rect[4 * 3 + 0], 1e-12);
 
     // rotate_2d Keys bicubic (loose and crop)
@@ -298,117 +425,128 @@ void test_illum_geom_fir2d_dehaze() {
             blk[col * 10 + row] = 1.0;
         }
     }
-    usize bh = 0, bw = 0;
-    im::rotate_2d_dims(10, 12, 10.0, false, bh, bw);
-    CHECK(bh == 12 && bw == 14);
+    const im::ImageDims2D bdims = im::rotate_2d_dims(10, 12, 10.0, false);
+    CHECK(bdims.height == 12 && bdims.width == 14);
     f64 rot_bc[12 * 14]{};
-    CHECK(im::rotate_2d(blk, 10, 12, 1, 10.0, im::RotateInterp::kBicubic, false, rot_bc, bh, bw) ==
-          im::ImageStatus::kOk);
+    CHECK(im::rotate_2d(mref(blk, 10, 12), 10.0, im::RotateInterp::Bicubic, false,
+                        mmref(rot_bc, bdims.height, bdims.width))
+              .is_ok());
     f64 bc_sum = 0.0;
-    for (usize i = 0; i < bh * bw; ++i) bc_sum += rot_bc[i];
+    for (usize i = 0; i < bdims.height * bdims.width; ++i) bc_sum += rot_bc[i];
     CHECK_NEAR(bc_sum, 30.000512049392, 1e-9);
-    CHECK_NEAR(rot_bc[4 * bh + 3], 0.670062299259, 1e-9);
-    CHECK_NEAR(rot_bc[5 * bh + 4], 1.021533003648, 1e-9);
+    CHECK_NEAR(rot_bc[4 * bdims.height + 3], 0.670062299259, 1e-9);
+    CHECK_NEAR(rot_bc[5 * bdims.height + 4], 1.021533003648, 1e-9);
 
     f64 rot_bc_crop[10 * 12]{};
-    CHECK(im::rotate_2d(blk, 10, 12, 1, 10.0, im::RotateInterp::kBicubic, true, rot_bc_crop, 10,
-                        12) == im::ImageStatus::kOk);
+    CHECK(im::rotate_2d(mref(blk, 10, 12), 10.0, im::RotateInterp::Bicubic, true,
+                        mmref(rot_bc_crop, 10, 12))
+              .is_ok());
     CHECK_NEAR(rot_bc_crop[4 * 10 + 3], 1.021533003648, 1e-9);
     CHECK_NEAR(rot_bc_crop[5 * 10 + 4], 1.0, 1e-12);
 
     f64 tr_out[4 * 4]{};
-    CHECK(im::translate_2d(img4, 4, 4, 1, 0.0, 0.0, tr_out) == im::ImageStatus::kOk);
+    CHECK(im::translate_2d(mref(img4, 4, 4), 0.0, 0.0, mmref(tr_out, 4, 4)).is_ok());
     CHECK_NEAR(tr_out[5], 3.5, 1e-12);
 
     f64 pyr_r[2 * 2]{}, pyr_e[7 * 7]{};
-    CHECK(im::pyramid_reduce_2d(img4, 4, 4, 1, pyr_r) == im::ImageStatus::kOk);
+    CHECK(im::pyramid_reduce_2d(mref(img4, 4, 4), mmref(pyr_r, 2, 2)).is_ok());
     CHECK_NEAR(pyr_r[0], 3.5, 1e-12);
-    CHECK(im::pyramid_expand_2d(img4, 4, 4, 1, pyr_e) == im::ImageStatus::kOk);
+    CHECK(im::pyramid_expand_2d(mref(img4, 4, 4), mmref(pyr_e, 7, 7)).is_ok());
     CHECK(pyr_e[3 * 7 + 3] > 3.0);
 
-    // 3. fsamp2 / ftrans2 / fwind1 / fwind2_real
+    // 3. fsamp2 / ftrans2 / fwind1 / fwind2
     f64 hd5[25]{}, h5[25]{};
     for (usize i = 0; i < 25; ++i) hd5[i] = 1.0;
-    CHECK(im::fsamp2_real(hd5, 5, 5, h5) == im::ImageStatus::kOk);
+    CHECK(im::fsamp2(mref(hd5, 5, 5), mmref(h5, 5, 5)).is_ok());
     CHECK_NEAR(h5[2 * 5 + 2], 1.0, 1e-12);
     CHECK_NEAR(h5[0], 0.0, 1e-12);
 
     const f64 b1d[3] = {0.25, 0.5, 0.25};
-    keel::Array<f64> ft;
-    usize fth = 0, ftw = 0;
-    CHECK(im::ftrans2(b1d, {}, 0, 0, ft, fth, ftw) == im::ImageStatus::kOk);
-    CHECK(fth == 3 && ftw == 3);
+    const auto ft_res = im::ftrans2(b1d);
+    CHECK(ft_res.is_ok());
+    CHECK(ft_res.value().rows == 3 && ft_res.value().cols == 3);
     f64 ft_sum = 0.0;
-    for (usize i = 0; i < 9; ++i) ft_sum += ft[i];
+    for (usize i = 0; i < 9; ++i) ft_sum += ft_res.value().data[i];
     CHECK_NEAR(ft_sum, 1.0, 1e-12);
 
     const f64 win5[5] = {0.5, 0.8, 1.0, 0.8, 0.5};
     f64 fw1[25]{};
-    CHECK(im::fwind1_real(hd5, 5, 5, win5, {}, fw1) == im::ImageStatus::kOk);
+    CHECK(im::fwind1(mref(hd5, 5, 5), win5, {}, mmref(fw1, 5, 5)).is_ok());
     CHECK_NEAR(fw1[2 * 5 + 2], 1.0, 1e-12);
 
     f64 fw2[25]{};
-    CHECK(im::fwind2_real(hd5, 5, 5, win5, 1, 5, fw2) == im::ImageStatus::kOk);
+    CHECK(im::fwind2(mref(hd5, 5, 5), mref(win5, 1, 5), mmref(fw2, 5, 5)).is_ok());
     CHECK_NEAR(fw2[2 * 5 + 2], 1.0, 1e-12);
 
     // 4. box_filter_2d_replicate / guided_filter_gray / dehaze
     f64 box_in[16]{}, box_out[16]{}, gf_out[16]{};
     for (usize i = 0; i < 16; ++i) box_in[i] = 0.6;
-    CHECK(im::box_filter_2d_replicate(box_in, 4, 4, 3, box_out) == im::ImageStatus::kOk);
+    CHECK(im::box_filter_2d_replicate(mref(box_in, 4, 4), 3, mmref(box_out, 4, 4)).is_ok());
     CHECK_NEAR(box_out[5], 0.6, 1e-12);
-    CHECK(im::guided_filter_gray(box_in, {}, 4, 4, 3, 0.01, gf_out) == im::ImageStatus::kOk);
+    CHECK(im::guided_filter_gray(mref(box_in, 4, 4), {}, 3, 0.01, mmref(gf_out, 4, 4)).is_ok());
     CHECK_NEAR(gf_out[5], 0.6, 1e-12);
 
     keel::Array<f32> hazy(16 * 16 * 3, 0.0f);
     for (usize c = 0; c < 3; ++c) {
         for (usize i = 0; i < 256; ++i) {
-            // Simulated haze: scene in [0.1, 0.6] blended with atmospheric light 0.9.
             const f32 scene = 0.1f + 0.5f * keel::as<f32>(i % 16) / 15.0f;
             hazy[c * 256 + i] = 0.5f * scene + 0.5f * 0.9f;
         }
     }
     keel::Array<f32> dehazed(16 * 16 * 3, 0.0f);
-    keel::Array<f64> thick(256, 0.0);
-    f64 atm_est[3]{};
-    CHECK(im::dehaze(hazy.as_ref(), 16, 16, 3, 0.9, im::DehazeMethod::kSimpleDcp, {},
-                     im::DehazeContrast::kNone, 0.0, dehazed.as_mut_ref(), thick.as_mut_ref(),
-                     atm_est) == im::ImageStatus::kOk);
-    CHECK(atm_est[0] > 0.7 && atm_est[0] <= 1.0);
-    CHECK(dehazed[0] < hazy[0]); // haze reduced at darkest pixel
+    keel::Array<f32> thick(256, 0.0f);
+    f32 atm_est[3]{};
+    im::DehazeOptionsF32 dopts1{};
+    dopts1.amount = 0.9f;
+    dopts1.method = im::DehazeMethod::SimpleDcp;
+    dopts1.contrast = im::DehazeContrast::None;
+    dopts1.boost_amount = 0.0f;
+    CHECK(im::dehaze(vref(hazy, 16, 16, 3), dopts1, mvref(dehazed, 16, 16, 3),
+                     mmref(thick, 16, 16), atm_est)
+              .is_ok());
+    CHECK(atm_est[0] > 0.7f && atm_est[0] <= 1.0f);
+    CHECK(dehazed[0] < hazy[0]);
 
-    CHECK(im::dehaze(hazy.as_ref(), 16, 16, 3, 0.9, im::DehazeMethod::kApproxDcp, {},
-                     im::DehazeContrast::kGlobal, 0.0, dehazed.as_mut_ref(), thick.as_mut_ref(),
-                     atm_est) == im::ImageStatus::kOk);
-    CHECK(atm_est[0] > 0.7 && atm_est[0] <= 1.0);
+    im::DehazeOptionsF32 dopts2 = dopts1;
+    dopts2.method = im::DehazeMethod::ApproxDcp;
+    dopts2.contrast = im::DehazeContrast::Global;
+    CHECK(im::dehaze(vref(hazy, 16, 16, 3), dopts2, mvref(dehazed, 16, 16, 3),
+                     mmref(thick, 16, 16), atm_est)
+              .is_ok());
+    CHECK(atm_est[0] > 0.7f && atm_est[0] <= 1.0f);
 }
 
 void test_contrast() {
     // 1. stretchlim_unit / imadjust_unit / histeq_unit / shannon_entropy
     const f64 ramp[10] = {0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0};
     f64 lim[2]{};
-    CHECK(im::stretchlim_unit(ramp, 10, 1, 256, 0.01, 0.99, lim) == im::ImageStatus::kOk);
+    CHECK(im::stretchlim_unit(mref(ramp, 10, 1), 256, 0.01, 0.99, lim).is_ok());
     CHECK(lim[0] < lim[1]);
 
     f64 adj[10]{};
-    CHECK(im::imadjust_unit(ramp, 0.1, 1.0, 0.0, 1.0, 1.0, adj) == im::ImageStatus::kOk);
+    CHECK(im::imadjust_unit(ramp, 0.1, 1.0, 0.0, 1.0, 1.0, adj).is_ok());
     CHECK_NEAR(adj[0], 0.0, 1e-12);
     CHECK_NEAR(adj[9], 1.0, 1e-12);
 
     f64 eq[10]{};
-    CHECK(im::histeq_unit(ramp, 64, eq) == im::ImageStatus::kOk);
+    CHECK(im::histeq_unit(ramp, 64, eq).is_ok());
     CHECK(eq[0] <= eq[9] && eq[9] <= 1.0);
 
     const f64 h_unif[4] = {10.0, 10.0, 10.0, 10.0};
     CHECK_NEAR(im::shannon_entropy(h_unif), 2.0, 1e-12);
 
-    // 2. clahe_2d (uniform, rayleigh, exponential)
+    // 2. clahe_2d
     keel::Array<f64> img(16 * 16, 0.0);
     for (usize c = 0; c < 16; ++c)
         for (usize r = 0; r < 16; ++r)
             img[c * 16 + r] = keel::as<f64>(r + c) / 30.0;
     keel::Array<f64> cl_out(16 * 16, 0.0);
-    CHECK(im::clahe_2d(img.as_ref(), 16, 16, 2, 2, 0.01, 64, im::ClaheDistribution::kUniform, 0.4,
-                       0.0, 1.0, false, cl_out.as_mut_ref()) == im::ImageStatus::kOk);
+    im::ClaheOptions copts{};
+    copts.num_tiles_r = 2;
+    copts.num_tiles_c = 2;
+    copts.clip_limit = 0.01;
+    copts.nbins = 64;
+    CHECK(im::clahe_2d(mref(img, 16, 16), copts, mmref(cl_out, 16, 16)).is_ok());
     CHECK(cl_out[0] < cl_out[255]);
 
     // 3. multithresh_otsu (1, 2, 3 levels)
@@ -417,78 +555,84 @@ void test_contrast() {
     for (usize i = 10; i < 20; ++i) bimod[i] = 80.0;
     for (usize i = 20; i < 30; ++i) bimod[i] = 160.0;
     for (usize i = 30; i < 40; ++i) bimod[i] = 240.0;
-    f64 t1[1]{}, t2[2]{}, t3[3]{}, em = 0.0;
-    CHECK(im::multithresh_otsu(bimod.as_ref(), 1, true, t1, em) == im::ImageStatus::kOk);
-    CHECK(t1[0] >= 80.0 && t1[0] <= 160.0 && em > 0.7);
-    CHECK(im::multithresh_otsu(bimod.as_ref(), 2, true, t2, em) == im::ImageStatus::kOk);
+    f64 t1[1]{}, t2[2]{}, t3[3]{};
+    const auto em1 = im::multithresh_otsu(bimod.as_ref(), 1, true, t1);
+    CHECK(em1.is_ok());
+    CHECK(t1[0] >= 80.0 && t1[0] <= 160.0 && em1.value() > 0.7);
+    const auto em2 = im::multithresh_otsu(bimod.as_ref(), 2, true, t2);
+    CHECK(em2.is_ok());
     CHECK(t2[0] < t2[1]);
-    CHECK(im::multithresh_otsu(bimod.as_ref(), 3, true, t3, em) == im::ImageStatus::kOk);
-    CHECK(t3[0] < t3[1] && t3[1] < t3[2] && em > 0.95);
+    const auto em3 = im::multithresh_otsu(bimod.as_ref(), 3, true, t3);
+    CHECK(em3.is_ok());
+    CHECK(t3[0] < t3[1] && t3[1] < t3[2] && em3.value() > 0.95);
 
     // 4. imhistmatch_unit / adaptthresh_2d / flatfield_2d / wcodemat
     f64 hm_out[10]{}, hg[16]{};
-    CHECK(im::imhistmatch_unit(ramp, ramp, 256, 16, hm_out, hg) == im::ImageStatus::kOk);
+    CHECK(im::imhistmatch_unit(ramp, ramp, 256, 16, hm_out, hg).is_ok());
     CHECK(hm_out[0] <= hm_out[9]);
 
     keel::Array<f64> thr(16 * 16, 0.0);
-    CHECK(im::adaptthresh_2d(img.as_ref(), 16, 16, 0.5, 5, false, thr.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::adaptthresh_2d(mref(img, 16, 16), 0.5, 5, false, mmref(thr, 16, 16)).is_ok());
     CHECK(thr[0] >= 0.0 && thr[255] <= 1.0);
-    CHECK(im::adaptthresh_2d(img.as_ref(), 16, 16, 0.5, 5, true, thr.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::adaptthresh_2d(mref(img, 16, 16), 0.5, 5, true, mmref(thr, 16, 16)).is_ok());
 
     keel::Array<f64> ff_in(16 * 16, 0.5), ff_out(16 * 16, 0.0);
-    CHECK(im::flatfield_2d(ff_in.as_ref(), 16, 16, 1, 3.0, {}, ff_out.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::flatfield_2d(mref(ff_in, 16, 16), 3.0, {}, mmref(ff_out, 16, 16)).is_ok());
     CHECK_NEAR(ff_out[100], 0.5, 1e-10);
 
     const f64 w_in[6] = {1.0, 4.0, -2.0, -5.0, 3.0, 6.0};
     f64 w_out[6]{};
-    CHECK(im::wcodemat(w_in, 2, 3, 1, 4, im::WcodematMode::kMat, true, w_out) ==
-          im::ImageStatus::kOk);
+    CHECK(im::wcodemat(mref(w_in, 2, 3), 4, im::WcodematMode::Mat, true, mmref(w_out, 2, 3))
+              .is_ok());
     CHECK_NEAR(w_out[0], 1.0, 1e-12);
     CHECK_NEAR(w_out[5], 4.0, 1e-12);
 }
 
 void test_morph() {
     // 1. Strel shapes
-    im::StrelMask sq, dia, dsk, ln;
-    CHECK(im::strel_square(3, sq) == im::ImageStatus::kOk);
-    CHECK(sq.rows == 3 && sq.cols == 3 && sq.mask_col_major.size() == 9);
-    CHECK(im::strel_diamond(2, dia) == im::ImageStatus::kOk);
-    CHECK(dia.rows == 5 && dia.cols == 5 && dia.mask_col_major[0] == 0 &&
-          dia.mask_col_major[12] == 1);
-    CHECK(im::strel_disk(5.0, 4, dsk) == im::ImageStatus::kOk);
-    CHECK(dsk.rows == 9 && dsk.cols == 9 && dsk.mask_col_major[4 * 9 + 4] == 1);
-    im::StrelMask dsk_euc;
-    CHECK(im::strel_disk(5.0, 0, dsk_euc) == im::ImageStatus::kOk);
-    CHECK(dsk_euc.rows == 11 && dsk_euc.cols == 11 && dsk_euc.mask_col_major[5 * 11 + 5] == 1);
-    CHECK(im::strel_line(5.0, 0.0, ln) == im::ImageStatus::kOk);
-    CHECK(ln.rows == 1 && ln.cols == 5);
+    const auto sq_res = im::strel_square(3);
+    CHECK(sq_res.is_ok());
+    const im::StrelMask& sq = sq_res.value();
+    CHECK(sq.rows == 3 && sq.cols == 3 && sq.mask.size() == 9);
 
-    // 2. Erode / dilate (van Herk u8 + f64)
+    const auto dia_res = im::strel_diamond(2);
+    CHECK(dia_res.is_ok());
+    CHECK(dia_res.value().rows == 5 && dia_res.value().cols == 5 && dia_res.value().mask[0] == 0 &&
+          dia_res.value().mask[12] == 1);
+
+    const auto dsk_res = im::strel_disk(5.0, 4);
+    CHECK(dsk_res.is_ok());
+    CHECK(dsk_res.value().rows == 9 && dsk_res.value().cols == 9 &&
+          dsk_res.value().mask[4 * 9 + 4] == 1);
+
+    const auto dsk_euc = im::strel_disk(5.0, 0);
+    CHECK(dsk_euc.is_ok());
+    CHECK(dsk_euc.value().rows == 11 && dsk_euc.value().cols == 11 &&
+          dsk_euc.value().mask[5 * 11 + 5] == 1);
+
+    const auto ln_res = im::strel_line(5.0, 0.0);
+    CHECK(ln_res.is_ok());
+    CHECK(ln_res.value().rows == 1 && ln_res.value().cols == 5);
+
+    // 2. Erode / dilate (overloaded morph_erode / morph_dilate on u8 + f64)
     keel::Array<u8> bw(9 * 9, u8{0});
     bw[4 * 9 + 4] = 1;
     keel::Array<u8> dil(9 * 9, u8{0}), ero(9 * 9, u8{0});
-    CHECK(im::morph_dilate_u8(bw.as_ref(), 9, 9, sq.mask_col_major.as_ref(), sq.rows, sq.cols,
-                              dil.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::morph_dilate(mref(bw, 9, 9), sq.view(), mmref(dil, 9, 9)).is_ok());
     usize dil_sum = 0;
     for (usize i = 0; i < 81; ++i) dil_sum += dil[i];
     CHECK(dil_sum == 9);
-    CHECK(im::morph_erode_u8(dil.as_ref(), 9, 9, sq.mask_col_major.as_ref(), sq.rows, sq.cols,
-                             ero.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::morph_erode(mref(dil, 9, 9), sq.view(), mmref(ero, 9, 9)).is_ok());
     CHECK(ero[4 * 9 + 4] == 1);
 
     keel::Array<f64> gf(9 * 9, 0.0), gd(9 * 9, 0.0), ge(9 * 9, 0.0);
     gf[4 * 9 + 4] = 10.0;
-    CHECK(im::morph_dilate_f64(gf.as_ref(), 9, 9, sq.mask_col_major.as_ref(), sq.rows, sq.cols,
-                               gd.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::morph_dilate(mref(gf, 9, 9), sq.view(), mmref(gd, 9, 9)).is_ok());
     CHECK_NEAR(gd[3 * 9 + 3], 10.0, 1e-12);
-    CHECK(im::morph_erode_f64(gd.as_ref(), 9, 9, sq.mask_col_major.as_ref(), sq.rows, sq.cols,
-                              ge.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::morph_erode(mref(gd, 9, 9), sq.view(), mmref(ge, 9, 9)).is_ok());
     CHECK_NEAR(ge[4 * 9 + 4], 10.0, 1e-12);
 
-    // 3. imfill_holes_binary & imclearborder_binary
+    // 3. imfill_holes & imclearborder_binary
     keel::Array<u8> ring(7 * 7, u8{0});
     for (usize c = 1; c <= 5; ++c) {
         for (usize r = 1; r <= 5; ++r) {
@@ -496,120 +640,114 @@ void test_morph() {
         }
     }
     keel::Array<u8> filled(7 * 7, u8{0});
-    CHECK(im::imfill_holes_binary(ring.as_ref(), 7, 7, 4, filled.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::imfill_holes(mref(ring, 7, 7), 4, mmref(filled, 7, 7)).is_ok());
     CHECK(filled[3 * 7 + 3] == 1);
 
     keel::Array<u8> cleared(7 * 7, u8{0});
     ring[0] = 1; // border touch
-    CHECK(im::imclearborder_binary(ring.as_ref(), 7, 7, 4, cleared.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::imclearborder_binary(mref(ring, 7, 7), 4, mmref(cleared, 7, 7)).is_ok());
     CHECK(cleared[0] == 0 && cleared[1 * 7 + 1] == 1);
 
     // 4. bwpack / bwunpack roundtrip
     keel::Array<u32> packed(1 * 7, u32{0});
     keel::Array<u8> unpacked(7 * 7, u8{0});
-    CHECK(im::bwpack_2d(filled.as_ref(), 7, 7, packed.as_mut_ref()) == im::ImageStatus::kOk);
-    CHECK(im::bwunpack_2d(packed.as_ref(), 1, 7, 7, unpacked.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::bwpack_2d(mref(filled, 7, 7), mmref(packed, 1, 7)).is_ok());
+    CHECK(im::bwunpack_2d(mref(packed, 1, 7), mmref(unpacked, 7, 7)).is_ok());
     for (usize i = 0; i < 49; ++i) CHECK(unpacked[i] == filled[i]);
 
     // 5. bwmorph & bwmorph3 & bwtraceboundary
     keel::Array<u8> thinned(7 * 7, u8{0});
-    CHECK(im::bwmorph_2d(filled.as_ref(), 7, 7, im::BwmorphOp::kThin, -1, thinned.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::bwmorph_2d(mref(filled, 7, 7), im::BwmorphOp::Thin, -1, mmref(thinned, 7, 7))
+              .is_ok());
     CHECK(thinned[3 * 7 + 3] == 1);
 
     keel::Array<u8> vol(3 * 3 * 3, u8{1}), vol_out(3 * 3 * 3, u8{0});
-    CHECK(im::bwmorph3_3d(vol.as_ref(), 3, 3, 3, im::Bwmorph3Op::kRemove, vol_out.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::bwmorph3_3d(vref(vol, 3, 3, 3), im::Bwmorph3Op::Remove, mvref(vol_out, 3, 3, 3))
+              .is_ok());
     CHECK(vol_out[1 * 9 + 1 * 3 + 1] == 0 && vol_out[0] == 1);
 
-    keel::Array<im::BoundaryPoint> pts;
-    CHECK(im::bwtraceboundary_2d(filled.as_ref(), 7, 7, 1, 1, 2, 8, 0, true, pts) ==
-          im::ImageStatus::kOk);
-    CHECK(pts.size() >= 16 && pts[0].row == 1 && pts[0].col == 1);
+    const auto pts = im::bwtraceboundary_2d(mref(filled, 7, 7), 1, 1, 2, 8, 0, true);
+    CHECK(pts.is_ok());
+    CHECK(pts.value().size() >= 16 && pts.value()[0].row == 1 && pts.value()[0].col == 1);
 }
 
 void test_filter() {
     // 1. fspecial kernels
-    im::Kernel2D k;
-    CHECK(im::fspecial_average(3, 3, k) == im::ImageStatus::kOk);
-    CHECK(k.rows == 3 && k.cols == 3);
-    CHECK_NEAR(k.data_col_major[0], 1.0 / 9.0, 1e-12);
+    auto k = im::fspecial_average(3, 3);
+    CHECK(k.is_ok());
+    CHECK(k.value().rows == 3 && k.value().cols == 3);
+    CHECK_NEAR(k.value().data[0], 1.0 / 9.0, 1e-12);
 
-    CHECK(im::fspecial_gaussian(5, 5, 1.0, k) == im::ImageStatus::kOk);
+    k = im::fspecial_gaussian(5, 5, 1.0);
+    CHECK(k.is_ok());
     f64 gsum = 0.0;
-    for (usize i = 0; i < k.data_col_major.size(); ++i) gsum += k.data_col_major[i];
+    for (usize i = 0; i < k.value().data.size(); ++i) gsum += k.value().data[i];
     CHECK_NEAR(gsum, 1.0, 1e-12);
 
-    CHECK(im::fspecial_disk(3.0, k) == im::ImageStatus::kOk);
+    k = im::fspecial_disk(3.0);
+    CHECK(k.is_ok());
     f64 dsum = 0.0;
-    for (usize i = 0; i < k.data_col_major.size(); ++i) dsum += k.data_col_major[i];
+    for (usize i = 0; i < k.value().data.size(); ++i) dsum += k.value().data[i];
     CHECK_NEAR(dsum, 1.0, 1e-12);
 
-    CHECK(im::fspecial_motion(9.0, 30.0, k) == im::ImageStatus::kOk);
+    k = im::fspecial_motion(9.0, 30.0);
+    CHECK(k.is_ok());
     f64 msum = 0.0;
-    for (usize i = 0; i < k.data_col_major.size(); ++i) msum += k.data_col_major[i];
+    for (usize i = 0; i < k.value().data.size(); ++i) msum += k.value().data[i];
     CHECK_NEAR(msum, 1.0, 1e-10);
 
     // 2. imfilter_2d, medfilt2, imsharpen, imbilatfilt, stdfilt, wiener2
     keel::Array<f64> img(16 * 16, 10.0);
     img[8 * 16 + 8] = 100.0;
     keel::Array<f64> out(16 * 16, 0.0);
-    CHECK(im::medfilt2_f64(img.as_ref(), 16, 16, 3, 3, out.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::medfilt2(mref(img, 16, 16), 3, 3, mmref(out, 16, 16)).is_ok());
     CHECK_NEAR(out[8 * 16 + 8], 10.0, 1e-12);
 
     keel::Array<u8> u_in(16 * 16, u8{10}), u_out(16 * 16, u8{0});
     u_in[8 * 16 + 8] = 250;
-    CHECK(im::medfilt2_u8(u_in.as_ref(), 16, 16, 3, 3, u_out.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::medfilt2(mref(u_in, 16, 16), 3, 3, mmref(u_out, 16, 16)).is_ok());
     CHECK(u_out[8 * 16 + 8] == 10);
-    CHECK(im::box_filter_2d_u8_replicate(u_in.as_ref(), 16, 16, 3, u_out.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::box_filter_2d_replicate(mref(u_in, 16, 16), 3, mmref(u_out, 16, 16)).is_ok());
     CHECK(u_out[8 * 16 + 8] == 37);
 
-    CHECK(im::imsharpen_2d(img.as_ref(), 16, 16, 1.0, 0.8, 0.0, out.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::imsharpen_2d(mref(img, 16, 16), 1.0, 0.8, 0.0, mmref(out, 16, 16)).is_ok());
     CHECK(out[8 * 16 + 8] > 100.0);
 
-    CHECK(im::imbilatfilt_2d(img.as_ref(), 16, 16, 100.0, 1.0, out.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::imbilatfilt_2d(mref(img, 16, 16), 100.0, 1.0, mmref(out, 16, 16)).is_ok());
     CHECK(out[8 * 16 + 8] > 50.0);
 
     keel::Array<u8> dom(9, u8{1});
-    CHECK(im::stdfilt_2d(img.as_ref(), 16, 16, dom.as_ref(), 3, 3, out.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::stdfilt_2d(mref(img, 16, 16), mref(dom, 3, 3), mmref(out, 16, 16)).is_ok());
     CHECK_NEAR(out[2 * 16 + 2], 0.0, 1e-12);
     CHECK(out[8 * 16 + 8] > 20.0);
 
-    f64 w_noise = 0.0;
-    CHECK(im::wiener2_2d(img.as_ref(), 16, 16, 3, 3, keel::Limits<f64>::quiet_nan(),
-                         out.as_mut_ref(), w_noise) == im::ImageStatus::kOk);
-    CHECK(w_noise >= 0.0);
+    const auto w_noise =
+        im::wiener2_2d(mref(img, 16, 16), 3, 3, keel::Limits<f64>::quiet_nan(), mmref(out, 16, 16));
+    CHECK(w_noise.is_ok());
+    CHECK(w_noise.value() >= 0.0);
 
     // 3. imdiffusefilt, imgaborfilt, imnlmfilt
     const f64 kt[3] = {5.0, 5.0, 5.0};
-    CHECK(im::imdiffusefilt_2d(img.as_ref(), 16, 16, kt, true, true, out.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::imdiffusefilt_2d(mref(img, 16, 16), kt, true, true, mmref(out, 16, 16)).is_ok());
     CHECK(out[8 * 16 + 8] <= 100.0);
 
     keel::Array<f64> mag(16 * 16, 0.0), ph(16 * 16, 0.0);
-    CHECK(im::imgaborfilt_2d(img.as_ref(), 16, 16, 4.0, 0.0, 1.0, 0.5, mag.as_mut_ref(),
-                             ph.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::imgaborfilt_2d(mref(img, 16, 16), 4.0, 0.0, 1.0, 0.5, mmref(mag, 16, 16),
+                             mmref(ph, 16, 16))
+              .is_ok());
     CHECK(mag[8 * 16 + 8] > 0.0);
 
     keel::Array<f64> big(24 * 24, 5.0), nlm_out(24 * 24, 0.0);
-    f64 est_dos = 0.0;
-    CHECK(im::imnlmfilt_2d(big.as_ref(), 24, 24, -1.0, 5, 3, nlm_out.as_mut_ref(), est_dos) ==
-          im::ImageStatus::kOk);
+    const auto est_dos = im::imnlmfilt_2d(mref(big, 24, 24), -1.0, 5, 3, mmref(nlm_out, 24, 24));
+    CHECK(est_dos.is_ok());
     CHECK_NEAR(nlm_out[12 * 24 + 12], 5.0, 1e-12);
-    CHECK(est_dos > 0.0);
+    CHECK(est_dos.value() > 0.0);
 }
 
 void test_transform() {
     // 1. dct_matrix orthogonality + dct_2d/idct_2d round-trip
     keel::Array<f64> d4(16, 0.0);
-    CHECK(im::dct_matrix(4, d4.as_mut_ref()) == im::ImageStatus::kOk);
-    // D * D^T == I
+    CHECK(im::dct_matrix(mmref(d4, 4, 4)).is_ok());
     for (usize r = 0; r < 4; ++r) {
         for (usize c = 0; c < 4; ++c) {
             f64 dot = 0.0;
@@ -622,8 +760,8 @@ void test_transform() {
 
     keel::Array<f64> mat(4 * 5, 0.0), fwd(4 * 5, 0.0), inv(4 * 5, 0.0);
     for (usize i = 0; i < 20; ++i) mat[i] = keel::as<f64>(i + 1) * 0.5;
-    CHECK(im::dct_2d(mat.as_ref(), 4, 5, fwd.as_mut_ref()) == im::ImageStatus::kOk);
-    CHECK(im::idct_2d(fwd.as_ref(), 4, 5, inv.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::dct_2d(mref(mat, 4, 5), mmref(fwd, 4, 5)).is_ok());
+    CHECK(im::idct_2d(mref(fwd, 4, 5), mmref(inv, 4, 5)).is_ok());
     for (usize i = 0; i < 20; ++i) {
         CHECK_NEAR(inv[i], mat[i], 1e-12);
     }
@@ -631,24 +769,22 @@ void test_transform() {
     // 2. integral_image_2d & integral_image_3d
     const f64 ones2d[6] = {1, 2, 3, 4, 5, 6}; // 2x3 col-major
     keel::Array<f64> sat2(3 * 4, 0.0);
-    CHECK(im::integral_image_2d(ones2d, 2, 3, sat2.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::integral_image_2d(mref(ones2d, 2, 3), mmref(sat2, 3, 4)).is_ok());
     CHECK_NEAR(sat2[3 * 3 + 2], 21.0, 1e-12);
 
     keel::Array<f64> ones3d(2 * 2 * 2, 1.0), sat3(3 * 3 * 3, 0.0);
-    CHECK(im::integral_image_3d(ones3d.as_ref(), 2, 2, 2, sat3.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::integral_image_3d(vref(ones3d, 2, 2, 2), mvref(sat3, 3, 3, 3)).is_ok());
     CHECK_NEAR(sat3[2 * 9 + 2 * 3 + 2], 8.0, 1e-12);
 
     // 3. phantom & checkerboard
     keel::Array<f64> ell(60, 0.0);
-    CHECK(im::phantom_ellipses(im::PhantomModel::kModifiedSheppLogan, ell.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::phantom_ellipses(im::PhantomModel::ModifiedSheppLogan, mmref(ell, 10, 6)).is_ok());
     keel::Array<f64> ph(32 * 32, 0.0);
-    CHECK(im::phantom_from_ellipses(ell.as_ref(), 10, 32, ph.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::phantom_from_ellipses(mref(ell, 10, 6), mmref(ph, 32, 32)).is_ok());
     CHECK(ph[16 * 32 + 16] > 0.0);
 
     keel::Array<f64> cb(16 * 16, 0.0);
-    CHECK(im::checkerboard(2, 4, 4, cb.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::checkerboard(2, 4, 4, mmref(cb, 16, 16)).is_ok());
     CHECK_NEAR(cb[0], 0.0, 1e-12);
     CHECK_NEAR(cb[2 * 16 + 0], 1.0, 1e-12);
     CHECK_NEAR(cb[10 * 16 + 0], 0.7, 1e-12);
@@ -656,9 +792,9 @@ void test_transform() {
     // 4. psf_to_otf / otf_to_psf round-trip
     const f64 psf[9] = {0.0, 0.1, 0.0, 0.1, 0.6, 0.1, 0.0, 0.1, 0.0};
     keel::Array<keel::c64> otf(8 * 8, keel::c64{0.0, 0.0});
-    CHECK(im::psf_to_otf(psf, 3, 3, 8, 8, otf.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::psf_to_otf(mref(psf, 3, 3), mmref(otf, 8, 8)).is_ok());
     keel::Array<keel::c64> psf_back(3 * 3, keel::c64{0.0, 0.0});
-    CHECK(im::otf_to_psf(otf.as_ref(), 8, 8, 3, 3, psf_back.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::otf_to_psf(mref(otf, 8, 8), mmref(psf_back, 3, 3)).is_ok());
     for (usize i = 0; i < 9; ++i) {
         CHECK_NEAR(psf_back[i].re, psf[i], 1e-12);
         CHECK_NEAR(psf_back[i].im, 0.0, 1e-12);
@@ -674,8 +810,7 @@ void test_transform() {
         }
     }
     keel::Array<f64> ncc(10 * 10, 0.0);
-    CHECK(im::normxcorr2(tmpl.as_ref(), 3, 3, big.as_ref(), 8, 8, ncc.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::normxcorr2(mref(tmpl, 3, 3), mref(big, 8, 8), mmref(ncc, 10, 10)).is_ok());
     CHECK_NEAR(ncc[(2 + 2) * 10 + (3 + 2)], 1.0, 1e-11);
 
     // 6. deconvwnr_2d, edgetaper_2d, deconvreg_2d
@@ -687,19 +822,17 @@ void test_transform() {
     }
     const f64 nsr[1] = {0.01};
     const f64 sx1[1] = {1.0};
-    CHECK(im::deconvwnr_2d(img.as_ref(), 16, 16, psf, 3, 3, nsr, sx1, out.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::deconvwnr_2d(mref(img, 16, 16), mref(psf, 3, 3), nsr, sx1, mmref(out, 16, 16))
+              .is_ok());
     CHECK(out[8 * 16 + 8] > 0.5);
 
-    CHECK(im::edgetaper_2d(img.as_ref(), 16, 16, psf, 3, 3, out.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::edgetaper_2d(mref(img, 16, 16), mref(psf, 3, 3), mmref(out, 16, 16)).is_ok());
     CHECK_NEAR(out[8 * 16 + 8], 1.0, 1e-10);
 
-    f64 lam_out = 0.0;
-    CHECK(im::deconvreg_2d(img.as_ref(), 16, 16, psf, 3, 3, 0.05, 1e-6, 1.0,
-                           keel::ArrayRef<f64>{}, 0, 0, out.as_mut_ref(), lam_out) ==
-          im::ImageStatus::kOk);
-    CHECK(lam_out >= 1e-6 && lam_out <= 1.0);
+    const auto lam_out =
+        im::deconvreg_2d(mref(img, 16, 16), mref(psf, 3, 3), 0.05, 1e-6, 1.0, {}, mmref(out, 16, 16));
+    CHECK(lam_out.is_ok());
+    CHECK(lam_out.value() >= 1e-6 && lam_out.value() <= 1.0);
     CHECK(out[8 * 16 + 8] > 0.5);
 }
 
@@ -714,42 +847,40 @@ void test_region() {
     bw[5 * 6 + 5] = 1;
 
     keel::Array<i32> labels(36, 0);
-    i32 num_k = 0;
-    CHECK(im::bwlabel_2d(bw.as_ref(), 6, 6, 8, labels.as_mut_ref(), num_k) == im::ImageStatus::kOk);
-    CHECK(num_k == 2);
+    const auto num_k_res = im::bwlabel_2d(mref(bw, 6, 6), 8, mmref(labels, 6, 6));
+    CHECK(num_k_res.is_ok() && num_k_res.value() == 2);
+    const i32 num_k = num_k_res.value();
 
     keel::Array<u8> opened(36, u8{0});
-    CHECK(im::bwareaopen_2d(bw.as_ref(), 6, 6, 2, 8, opened.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::bwareaopen_2d(mref(bw, 6, 6), 2, 8, mmref(opened, 6, 6)).is_ok());
     CHECK(opened[2 * 6 + 2] == 1);
     CHECK(opened[5 * 6 + 5] == 0);
 
     keel::Array<u8> perim(36, u8{0});
-    CHECK(im::bwperim_2d(bw.as_ref(), 6, 6, 4, perim.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::bwperim_2d(mref(bw, 6, 6), 4, mmref(perim, 6, 6)).is_ok());
     CHECK(perim[2 * 6 + 2] == 0);
     CHECK(perim[1 * 6 + 1] == 1);
 
-    f64 euler = 0.0;
-    CHECK(im::bweuler_2d(bw.as_ref(), 6, 6, 8, euler) == im::ImageStatus::kOk);
-    CHECK_NEAR(euler, 2.0, 1e-12);
+    const auto euler = im::bweuler_2d(mref(bw, 6, 6), 8);
+    CHECK(euler.is_ok());
+    CHECK_NEAR(euler.value(), 2.0, 1e-12);
 
     keel::Array<f64> dist(36, 0.0);
-    CHECK(im::bwdist_euclidean_2d(bw.as_ref(), 6, 6, dist.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::bwdist_euclidean_2d(mref(bw, 6, 6), mmref(dist, 6, 6)).is_ok());
     CHECK_NEAR(dist[0], keel::sqrt(2.0), 1e-12);
     CHECK_NEAR(dist[1 * 6 + 1], 0.0, 1e-12);
 
-    keel::Array<im::BoundaryPoint> bpts;
-    keel::Array<usize> boff;
-    CHECK(im::bwboundaries_2d(bw.as_ref(), 6, 6, 8, labels.as_mut_ref(), num_k, bpts, boff) ==
-          im::ImageStatus::kOk);
-    CHECK(num_k == 2);
-    CHECK(boff.size() == 3);
-    CHECK(boff[1] - boff[0] == 9); // 8 boundary pixels + closing point
-    CHECK(boff[2] - boff[1] == 1); // single-pixel component
+    const auto bnd = im::bwboundaries_2d(mref(bw, 6, 6), 8, mmref(labels, 6, 6));
+    CHECK(bnd.is_ok());
+    CHECK(bnd.value().num_labels == 2);
+    CHECK(bnd.value().offsets.size() == 3);
+    CHECK(bnd.value().offsets[1] - bnd.value().offsets[0] == 9);
+    CHECK(bnd.value().offsets[2] - bnd.value().offsets[1] == 1);
 
-    keel::Array<im::RegionProps2D> props;
-    CHECK(im::region_props_2d(labels.as_ref(), 6, 6, num_k,
-                              im::kRegionPropEllipse | im::kRegionPropPerimeter, props) ==
-          im::ImageStatus::kOk);
+    const auto props_res = im::region_props_2d(
+        mref(labels, 6, 6), num_k, im::kRegionPropEllipse | im::kRegionPropPerimeter);
+    CHECK(props_res.is_ok());
+    const auto& props = props_res.value();
     CHECK(props.size() == 2);
     CHECK(props[0].area == 9);
     CHECK_NEAR(props[0].centroid_x, 2.0, 1e-12);
@@ -762,21 +893,23 @@ void test_region() {
     const i32 pcs[9] = {1, 1, 1, 2, 2, 2, 3, 3, 3};
     const usize offs[2] = {0, 9};
     f64 attr_out[1] = {0.0};
-    CHECK(im::region_component_attrs(prs, pcs, offs, 6, 6, 8, im::RegionAttr::kConvexArea,
-                                     keel::ArrayRef<f64>{}, attr_out) == im::ImageStatus::kOk);
+    CHECK(im::region_component_attrs(prs, pcs, offs, 6, 6, 8, im::RegionAttr::ConvexArea, {},
+                                     attr_out)
+              .is_ok());
     CHECK_NEAR(attr_out[0], 9.0, 1e-12);
-    CHECK(im::region_component_attrs(prs, pcs, offs, 6, 6, 8, im::RegionAttr::kSolidity,
-                                     keel::ArrayRef<f64>{}, attr_out) == im::ImageStatus::kOk);
+    CHECK(im::region_component_attrs(prs, pcs, offs, 6, 6, 8, im::RegionAttr::Solidity, {},
+                                     attr_out)
+              .is_ok());
     CHECK_NEAR(attr_out[0], 1.0, 1e-12);
 
     // Freeman chain code on a 2x2 closed loop
     const f64 fr[4] = {1.0, 1.0, 2.0, 2.0};
     const f64 fc[4] = {1.0, 2.0, 2.0, 1.0};
-    keel::Array<f64> fcc, fdiff;
-    CHECK(im::freeman_chain_code(fr, fc, fcc, fdiff) == im::ImageStatus::kOk);
-    CHECK(fcc.size() == 4);
-    CHECK_NEAR(fcc[0], 0.0, 1e-12);
-    CHECK_NEAR(fcc[1], 6.0, 1e-12);
+    const auto cc_res = im::freeman_chain_code(fr, fc);
+    CHECK(cc_res.is_ok());
+    CHECK(cc_res.value().fcc.size() == 4);
+    CHECK_NEAR(cc_res.value().fcc[0], 0.0, 1e-12);
+    CHECK_NEAR(cc_res.value().fcc[1], 6.0, 1e-12);
 }
 
 void test_features_and_segment() {
@@ -788,41 +921,40 @@ void test_features_and_segment() {
         }
     }
     keel::Array<f64> gx(16 * 16, 0.0), gy(16 * 16, 0.0);
-    CHECK(im::imgradientxy_2d(img.as_ref(), 16, 16, im::GradientMethod::kSobel, gx.as_mut_ref(),
-                              gy.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::imgradientxy_2d(mref(img, 16, 16), im::GradientMethod::Sobel, mmref(gx, 16, 16),
+                              mmref(gy, 16, 16))
+              .is_ok());
     CHECK(gx[4 * 16 + 8] > 0.0);
     CHECK(gy[8 * 16 + 4] > 0.0);
 
     keel::Array<u8> edges(16 * 16, u8{0});
-    CHECK(im::edge_2d(img.as_ref(), 16, 16, im::EdgeMethod::kCanny, keel::kNaN,
-                      edges.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::edge_2d(mref(img, 16, 16), im::EdgeMethod::Canny, keel::kNaN, mmref(edges, 16, 16))
+              .is_ok());
     usize edge_cnt = 0;
     for (usize i = 0; i < edges.size(); ++i) edge_cnt += edges[i];
     CHECK(edge_cnt > 10);
 
     keel::Array<f64> cm(16 * 16, 0.0);
-    CHECK(im::cornermetric_2d(img.as_ref(), 16, 16, im::CornerMethod::kHarris, 0.04,
-                              keel::ArrayRef<f64>{}, cm.as_mut_ref()) == im::ImageStatus::kOk);
-    keel::Array<im::BoundaryPoint> cpeaks;
-    CHECK(im::corner_peaks_2d(cm.as_ref(), 16, 16, 10, 0.01, cpeaks) == im::ImageStatus::kOk);
-    CHECK(cpeaks.size() >= 4);
+    CHECK(im::cornermetric_2d(mref(img, 16, 16), im::CornerMethod::Harris, 0.04, {},
+                              mmref(cm, 16, 16))
+              .is_ok());
+    const auto cpeaks = im::corner_peaks_2d(mref(cm, 16, 16), 10, 0.01);
+    CHECK(cpeaks.is_ok());
+    CHECK(cpeaks.value().size() >= 4);
 
     // 2. Hough line detection on a horizontal line
     keel::Array<u8> line_bw(20 * 20, u8{0});
     for (usize c = 2; c <= 17; ++c) line_bw[c * 20 + 10] = 1;
     keel::Array<f64> thetas;
     for (i32 t = -90; t <= 89; ++t) thetas.push_back(keel::as<f64>(t));
-    keel::Array<f64> h_acc, rho;
-    CHECK(im::hough_2d(line_bw.as_ref(), 20, 20, 1.0, thetas.as_ref(), h_acc, rho) ==
-          im::ImageStatus::kOk);
-    keel::Array<im::BoundaryPoint> hpeaks;
-    CHECK(im::houghpeaks_2d(h_acc.as_ref(), rho.size(), thetas.size(), 1, -1.0, 0, 0,
-                            thetas.as_ref(), hpeaks) == im::ImageStatus::kOk);
-    CHECK(hpeaks.size() == 1);
-    keel::Array<im::HoughLine> hlines;
-    CHECK(im::houghlines_2d(line_bw.as_ref(), 20, 20, thetas.as_ref(), rho.as_ref(),
-                            hpeaks.as_ref(), 5.0, 5.0, hlines) == im::ImageStatus::kOk);
-    CHECK(hlines.size() == 1);
+    const auto h_res = im::hough_2d(mref(line_bw, 20, 20), 1.0, thetas.as_ref());
+    CHECK(h_res.is_ok());
+    const auto hpeaks = im::houghpeaks_2d(h_res.value().view(), 1, -1.0, 0, 0, thetas.as_ref());
+    CHECK(hpeaks.is_ok() && hpeaks.value().size() == 1);
+    const auto hlines = im::houghlines_2d(mref(line_bw, 20, 20), thetas.as_ref(),
+                                          h_res.value().rho.as_ref(), hpeaks.value().as_ref(), 5.0,
+                                          5.0);
+    CHECK(hlines.is_ok() && hlines.value().size() == 1);
 
     // 3. imfindcircles_2d on a Gaussian-smoothed bright disk of radius 15 centered at (29, 24)
     keel::Array<f64> circ_raw(60 * 60, 0.0), circ(60 * 60, 0.0);
@@ -833,15 +965,15 @@ void test_features_and_segment() {
             if (dx * dx + dy * dy <= 225.0) circ_raw[c * 60 + r] = 1.0;
         }
     }
-    im::Kernel2D gk;
-    CHECK(im::fspecial_gaussian(5, 5, 1.5, gk) == im::ImageStatus::kOk);
-    CHECK(im::imfilter_2d(circ_raw.as_ref(), 60, 60, gk.data_col_major.as_ref(), 5, 5,
-                          im::PadMode::kReplicate, 0.0, false, false, circ.as_mut_ref()) ==
-          im::ImageStatus::kOk);
-    keel::Array<im::CircleDetection> circles;
-    CHECK(im::imfindcircles_2d(circ.as_ref(), 60, 60, 10.0, 20.0, im::CirclePolarity::kBright,
-                               im::CircleMethod::kPhaseCode, 0.85, -1.0, false, circles) ==
-          im::ImageStatus::kOk);
+    const auto gk = im::fspecial_gaussian(5, 5, 1.5);
+    CHECK(gk.is_ok());
+    CHECK(im::imfilter_2d(mref(circ_raw, 60, 60), gk.value().view(),
+                          im::ImfilterOptions{.boundary = im::PadMode::Replicate},
+                          mmref(circ, 60, 60))
+              .is_ok());
+    const auto circles_res = im::imfindcircles_2d(mref(circ, 60, 60), 10.0, 20.0);
+    CHECK(circles_res.is_ok());
+    const auto& circles = circles_res.value();
     CHECK(circles.size() == 1);
     if (!circles.empty()) {
         CHECK_NEAR(circles[0].center_x, 29.0, 0.5);
@@ -849,7 +981,7 @@ void test_features_and_segment() {
         CHECK_NEAR(circles[0].radius, 15.0, 0.5);
     }
 
-    // 4. Segmentation: dice/jaccard, regionfill, poly2mask, graydist, reducepoly, watershed
+    // 4. Segmentation: dice/jaccard, regionfill, 0-based poly2mask, graydist, reducepoly, watershed
     const u8 ma[4] = {1, 1, 0, 0};
     const u8 mb[4] = {1, 0, 1, 0};
     CHECK_NEAR(im::dice_coeff(ma, mb), 0.5, 1e-12);
@@ -859,45 +991,45 @@ void test_features_and_segment() {
     hole_img[2 * 5 + 2] = 0.0;
     keel::Array<u8> hole_mask(5 * 5, u8{0});
     hole_mask[2 * 5 + 2] = 1;
-    CHECK(im::regionfill_2d(hole_img.as_ref(), hole_mask.as_ref(), 5, 5, hole_out.as_mut_ref()) ==
-          im::ImageStatus::kOk);
+    CHECK(im::regionfill_2d(mref(hole_img, 5, 5), mref(hole_mask, 5, 5), mmref(hole_out, 5, 5))
+              .is_ok());
     CHECK_NEAR(hole_out[2 * 5 + 2], 10.0, 1e-10);
 
-    const f64 px[4] = {2.0, 5.0, 5.0, 2.0};
-    const f64 py[4] = {2.0, 2.0, 5.0, 5.0};
+    // 0-based polygon vertices [1, 4] x [1, 4] on 6x6 image
+    const f64 px[4] = {1.0, 4.0, 4.0, 1.0};
+    const f64 py[4] = {1.0, 1.0, 4.0, 4.0};
     keel::Array<u8> pmask(6 * 6, u8{0});
-    CHECK(im::poly2mask_2d(px, py, 6, 6, pmask.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::poly2mask_2d(px, py, mmref(pmask, 6, 6)).is_ok());
     CHECK(pmask[3 * 6 + 3] == 1);
+    CHECK(pmask[1 * 6 + 1] == 0);
     CHECK(pmask[0] == 0);
 
     keel::Array<f64> gimg(5 * 5, 1.0), gdist(5 * 5, 0.0);
     const usize seeds[1] = {0};
-    CHECK(im::graydist_2d(gimg.as_ref(), 5, 5, seeds, im::GeodesicMetric::kCityblock,
-                          gdist.as_mut_ref()) == im::ImageStatus::kOk);
+    CHECK(im::graydist_2d(mref(gimg, 5, 5), seeds, im::GeodesicMetric::Cityblock,
+                          mmref(gdist, 5, 5))
+              .is_ok());
     CHECK_NEAR(gdist[4 * 5 + 4], 8.0, 1e-12);
 
     const f64 rpx[5] = {0.0, 1.0, 2.0, 3.0, 4.0};
     const f64 rpy[5] = {0.0, 0.01, 0.0, -0.01, 0.0};
-    keel::Array<i32> kept;
-    CHECK(im::reducepoly_f64(rpx, rpy, 0.05, kept) == im::ImageStatus::kOk);
-    CHECK(kept.size() == 2);
+    const auto kept = im::reducepoly(rpx, rpy, 0.05);
+    CHECK(kept.is_ok() && kept.value().size() == 2);
 
     keel::Array<f64> ws_in(7 * 7, 10.0);
     ws_in[1 * 7 + 3] = 0.0;
     ws_in[5 * 7 + 3] = 0.0;
     keel::Array<u32> ws_lab(7 * 7, u32{0});
-    u32 nbasins = 0;
-    CHECK(im::watershed_2d(ws_in.as_ref(), 7, 7, 8, ws_lab.as_mut_ref(), nbasins) ==
-          im::ImageStatus::kOk);
-    CHECK(nbasins == 2);
+    const auto nbasins = im::watershed_2d(mref(ws_in, 7, 7), 8, mmref(ws_lab, 7, 7));
+    CHECK(nbasins.is_ok() && nbasins.value() == 2);
 
     // 5. Wide-RGB BT.2020 / BT.2100 + palette helpers
     const u16 wr[2] = {64, 940};
     const u16 wg[2] = {64, 500};
     const u16 wb[2] = {64, 200};
     u16 wy[2] = {}, wcb[2] = {}, wcr[2] = {}, rr[2] = {}, rg[2] = {}, rb[2] = {};
-    CHECK(im::rgbwide_to_ycbcr_planar(wr, wg, wb, 10, wy, wcb, wcr) == im::ImageStatus::kOk);
-    CHECK(im::ycbcr_to_rgbwide_planar(wy, wcb, wcr, 10, rr, rg, rb) == im::ImageStatus::kOk);
+    CHECK(im::rgbwide_to_ycbcr_planar(wr, wg, wb, 10, wy, wcb, wcr).is_ok());
+    CHECK(im::ycbcr_to_rgbwide_planar(wy, wcb, wcr, 10, rr, rg, rb).is_ok());
     CHECK(rr[0] == 64 && rg[0] == 64 && rb[0] == 64);
     CHECK(keel::abs(keel::as<i32>(rr[1]) - 940) <= 2);
 
@@ -905,10 +1037,10 @@ void test_features_and_segment() {
     const f64 wgd[2] = {64.0, 500.0};
     const f64 wbd[2] = {64.0, 200.0};
     f64 wx[2] = {}, wy2[2] = {}, wz[2] = {};
-    CHECK(im::rgbwide_to_xyz_planar(wrd, wgd, wbd, 10, im::WideColorSpace::kBt2020, wx, wy2, wz) ==
-          im::ImageStatus::kOk);
-    CHECK(im::xyz_to_rgbwide_planar(wx, wy2, wz, 10, im::WideColorSpace::kBt2020, rr, rg, rb) ==
-          im::ImageStatus::kOk);
+    CHECK(im::rgbwide_to_xyz_planar(wrd, wgd, wbd, 10, im::WideColorSpace::Bt2020, wx, wy2, wz)
+              .is_ok());
+    CHECK(im::xyz_to_rgbwide_planar(wx, wy2, wz, 10, im::WideColorSpace::Bt2020, rr, rg, rb)
+              .is_ok());
     CHECK(rr[0] == 64 && rr[1] == 940 && rg[1] == 500 && rb[1] == 200);
 
     const f64 cmr[3] = {1.0, 0.0, 1.0};
@@ -916,9 +1048,9 @@ void test_features_and_segment() {
     const f64 cmb[3] = {0.0, 0.0, 0.0};
     const usize idx_in[3] = {0, 1, 2};
     usize idx_out[3] = {};
-    keel::Array<f64> ur, ug, ub;
-    CHECK(im::colormap_unique(idx_in, cmr, cmg, cmb, idx_out, ur, ug, ub) == im::ImageStatus::kOk);
-    CHECK(ur.size() == 2);
+    const auto cmap_u = im::colormap_unique(idx_in, cmr, cmg, cmb, idx_out);
+    CHECK(cmap_u.is_ok());
+    CHECK(cmap_u.value().r.size() == 2);
     CHECK(idx_out[0] == idx_out[2]);
 }
 
@@ -930,28 +1062,29 @@ void test_hardening_regressions() {
     {
         const f64 m2[4] = {10.0, 20.0, 30.0, 40.0};
         f64 r[4]{}, g[4]{}, b[4]{};
-        CHECK(im::demosaic_mhc(m2, 2, 2, im::BayerPattern::kRggb, 255.0, r, g, b) ==
-              im::ImageStatus::kOk);
+        CHECK(im::demosaic_mhc(mref(m2, 2, 2), im::BayerPattern::Rggb, 255.0, mmref(r, 2, 2),
+                               mmref(g, 2, 2), mmref(b, 2, 2))
+                  .is_ok());
         for (usize i = 0; i < 4; ++i) {
             CHECK(keel::is_finite(r[i]) && keel::is_finite(g[i]) && keel::is_finite(b[i]));
         }
-        CHECK(im::demosaic_mhc(m2, 2, 2, im::BayerPattern::kRggb, qnan, r, g, b) ==
-              im::ImageStatus::kInvalidArgument);
+        CHECK(im::demosaic_mhc(mref(m2, 2, 2), im::BayerPattern::Rggb, qnan, mmref(r, 2, 2),
+                               mmref(g, 2, 2), mmref(b, 2, 2))
+                  .code == ErrorCode::InvalidArgument);
     }
 
     // 2. imregionalmax_2d / imregionalmin_2d on [0, 1] floating-point image
     {
-        // Col-major 3x3: rows [0.2 0.5 0.8; 0.3 0.9 0.4; 0.1 0.2 0.3]
         const f64 f[9] = {0.2, 0.3, 0.1, 0.5, 0.9, 0.2, 0.8, 0.4, 0.3};
         u8 rmax[9]{};
         u8 rmin[9]{};
-        CHECK(im::imregionalmax_2d(f, 3, 3, 8, rmax) == im::ImageStatus::kOk);
+        CHECK(im::imregionalmax_2d(mref(f, 3, 3), 8, mmref(rmax, 3, 3)).is_ok());
         usize max_cnt = 0;
         for (usize i = 0; i < 9; ++i) max_cnt += rmax[i];
         CHECK(max_cnt == 1 && rmax[4] == 1);
 
-        CHECK(im::imregionalmin_2d(f, 3, 3, 8, rmin) == im::ImageStatus::kOk);
-        CHECK(rmin[2] == 1); // (row 2, col 0) = 0.1
+        CHECK(im::imregionalmin_2d(mref(f, 3, 3), 8, mmref(rmin, 3, 3)).is_ok());
+        CHECK(rmin[2] == 1);
         CHECK(rmin[4] == 0);
     }
 
@@ -960,28 +1093,33 @@ void test_hardening_regressions() {
         const f64 x[9] = {1, 4, 7, 2, 5, 8, 3, 6, 9};
         const f64 k[4] = {1, 3, 2, 4};
         f64 fc[16]{}, fv[16]{}, fr[16]{};
-        CHECK(im::imfilter_2d(x, 3, 3, k, 2, 2, im::PadMode::kConstant, 0.0, true, false, fc) ==
-              im::ImageStatus::kOk);
-        CHECK(im::imfilter_2d(x, 3, 3, k, 2, 2, im::PadMode::kConstant, 0.0, true, true, fv) ==
-              im::ImageStatus::kOk);
-        CHECK(im::imfilter_2d(x, 3, 3, k, 2, 2, im::PadMode::kReplicate, 0.0, true, false, fr) ==
-              im::ImageStatus::kOk);
+        CHECK(im::imfilter_2d(mref(x, 3, 3), mref(k, 2, 2),
+                              im::ImfilterOptions{im::PadMode::Constant, 0.0, true, false},
+                              mmref(fc, 4, 4))
+                  .is_ok());
+        CHECK(im::imfilter_2d(mref(x, 3, 3), mref(k, 2, 2),
+                              im::ImfilterOptions{im::PadMode::Constant, 0.0, true, true},
+                              mmref(fv, 4, 4))
+                  .is_ok());
+        CHECK(im::imfilter_2d(mref(x, 3, 3), mref(k, 2, 2),
+                              im::ImfilterOptions{im::PadMode::Replicate, 0.0, true, false},
+                              mmref(fr, 4, 4))
+                  .is_ok());
         CHECK_NEAR(fc[0], 4.0, 1e-12);
         CHECK_NEAR(fv[0], 1.0, 1e-12);
         CHECK_NEAR(fr[0], 10.0, 1e-12);
-        CHECK(im::imfilter_2d(x, 3, 3, k, 0, 2, im::PadMode::kConstant, 0.0, false, false, fc) ==
-              im::ImageStatus::kInvalidArgument);
+        CHECK(im::imfilter_2d(mref(x, 3, 3), MatRef<f64>{}, im::ImfilterOptions{}, mmref(fc, 3, 3))
+                  .code == ErrorCode::InvalidArgument);
     }
 
-    // 4. fsamp2_complex preserves full complex IFFT cross terms
+    // 4. fsamp2 complex preserves full complex IFFT cross terms
     {
         const c64 hd[9] = {
-            c64(1.0, 1.0), c64(4.0, 0.0), c64(7.0, 0.0),
-            c64(2.0, 0.0), c64(5.0, -2.0), c64(8.0, 0.0),
-            c64(3.0, 0.0), c64(6.0, 0.0), c64(9.0, 0.0),
+            c64(1.0, 1.0), c64(4.0, 0.0),  c64(7.0, 0.0), c64(2.0, 0.0), c64(5.0, -2.0),
+            c64(8.0, 0.0), c64(3.0, 0.0),  c64(6.0, 0.0), c64(9.0, 0.0),
         };
         c64 out[9]{};
-        CHECK(im::fsamp2_complex(hd, 3, 3, out) == im::ImageStatus::kOk);
+        CHECK(im::fsamp2(mref(hd, 3, 3), mmref(out, 3, 3)).is_ok());
         CHECK_NEAR(out[4].real(), 5.0, 1e-12);
         CHECK_NEAR(out[4].imag(), -1.0 / 9.0, 1e-12);
         CHECK_NEAR(out[0].real(), -0.0962250448649376, 1e-12);
@@ -992,8 +1130,9 @@ void test_hardening_regressions() {
     {
         const f64 a[12] = {1, 2, 3, 4, 5, 6, 9, 10, 11, 16, 17, 18};
         f64 gx[12]{}, gy[12]{};
-        CHECK(im::imgradientxy_2d(a, 3, 4, im::GradientMethod::kCentral, gx, gy) ==
-              im::ImageStatus::kOk);
+        CHECK(im::imgradientxy_2d(mref(a, 3, 4), im::GradientMethod::Central, mmref(gx, 3, 4),
+                                  mmref(gy, 3, 4))
+                  .is_ok());
         CHECK_NEAR(gx[0], 3.0, 1e-12);
         CHECK_NEAR(gx[3], 4.0, 1e-12);
         CHECK_NEAR(gx[6], 6.0, 1e-12);
@@ -1009,8 +1148,7 @@ void test_hardening_regressions() {
             }
         }
         keel::Array<f64> w1(8 * 8, 0.0);
-        CHECK(im::gradientweight_2d(g.as_ref(), 8, 8, 2.5, 0.5, 1.5, 0.05, w1.as_mut_ref()) ==
-              im::ImageStatus::kOk);
+        CHECK(im::gradientweight_2d(mref(g, 8, 8), 2.5, 0.5, 1.5, 0.05, mmref(w1, 8, 8)).is_ok());
         for (usize i = 0; i < 64; ++i) {
             CHECK(keel::is_finite(w1[i]) && w1[i] >= 1e-3 && w1[i] <= 1.0);
         }
@@ -1020,12 +1158,12 @@ void test_hardening_regressions() {
     {
         f64 x[8] = {1, 2, 3, 4, 10, 20, 30, 40};
         f64 out[8]{};
-        CHECK(im::wcodemat(x, 2, 2, 2, 16, im::WcodematMode::kRow, false, out) ==
-              im::ImageStatus::kOk);
+        CHECK(im::wcodemat(vref(x, 2, 2, 2), 16, im::WcodematMode::Row, false, mvref(out, 2, 2, 2))
+                  .is_ok());
         CHECK_NEAR(out[4], 1.0, 1e-12);
         CHECK_NEAR(out[6], 16.0, 1e-12);
-        CHECK(im::wcodemat(x, 2, 2, 2, 16, im::WcodematMode::kCol, false, out) ==
-              im::ImageStatus::kOk);
+        CHECK(im::wcodemat(vref(x, 2, 2, 2), 16, im::WcodematMode::Col, false, mvref(out, 2, 2, 2))
+                  .is_ok());
         CHECK_NEAR(out[4], 1.0, 1e-12);
         CHECK_NEAR(out[5], 16.0, 1e-12);
     }
@@ -1036,37 +1174,42 @@ void test_hardening_regressions() {
         in[0] = 0.0;
         in[1] = 1.0;
         keel::Array<f64> out(16 * 16, 0.0);
-        CHECK(im::clahe_2d(in.as_ref(), 16, 16, 2, 2, 0.0, 64, im::ClaheDistribution::kUniform,
-                           0.4, 0.0, 1.0, false, out.as_mut_ref()) == im::ImageStatus::kOk);
+        im::ClaheOptions copts{};
+        copts.num_tiles_r = 2;
+        copts.num_tiles_c = 2;
+        copts.clip_limit = 0.0;
+        copts.nbins = 64;
+        CHECK(im::clahe_2d(mref(in, 16, 16), copts, mmref(out, 16, 16)).is_ok());
         for (usize i = 0; i < 256; ++i) CHECK(keel::is_finite(out[i]));
-        CHECK(im::clahe_2d(in.as_ref(), 16, 16, 2, 2, 0.01, 64, im::ClaheDistribution::kRayleigh,
-                           0.0, 0.0, 1.0, false, out.as_mut_ref()) ==
-              im::ImageStatus::kInvalidArgument);
+        copts.clip_limit = 0.01;
+        copts.distribution = im::ClaheDistribution::Rayleigh;
+        copts.alpha = 0.0;
+        CHECK(im::clahe_2d(mref(in, 16, 16), copts, mmref(out, 16, 16)).code ==
+              ErrorCode::InvalidArgument);
     }
 
-    // 9. In-place aliasing safety (fibermetric_2d, morph_erode_u8, medfilt2_f64, resize_2d)
+    // 9. In-place aliasing safety (fibermetric_2d, morph_erode, medfilt2)
     {
         keel::Array<f64> fb(16 * 16, 0.0);
         for (usize c = 0; c < 16; ++c) fb[c * 16 + 8] = 1.0;
         keel::Array<f64> fb_ref(16 * 16, 0.0);
         const f64 thick[1] = {4.0};
-        CHECK(im::fibermetric_2d(fb.as_ref(), 16, 16, thick, 0.5, true, fb_ref.as_mut_ref()) ==
-              im::ImageStatus::kOk);
-        CHECK(im::fibermetric_2d(fb.as_ref(), 16, 16, thick, 0.5, true, fb.as_mut_ref()) ==
-              im::ImageStatus::kOk);
+        CHECK(im::fibermetric_2d(mref(fb, 16, 16), thick, 0.5, true, mmref(fb_ref, 16, 16))
+                  .is_ok());
+        CHECK(im::fibermetric_2d(mref(fb, 16, 16), thick, 0.5, true, mmref(fb, 16, 16)).is_ok());
         for (usize i = 0; i < 256; ++i) CHECK_NEAR(fb[i], fb_ref[i], 1e-15);
 
         u8 mu[9] = {10, 20, 30, 40, 50, 60, 70, 80, 90};
         u8 mu_ref[9]{};
         const u8 se[9] = {1, 1, 1, 1, 1, 1, 1, 1, 1};
-        CHECK(im::morph_erode_u8(mu, 3, 3, se, 3, 3, mu_ref) == im::ImageStatus::kOk);
-        CHECK(im::morph_erode_u8(mu, 3, 3, se, 3, 3, mu) == im::ImageStatus::kOk);
+        CHECK(im::morph_erode(mref(mu, 3, 3), mref(se, 3, 3), mmref(mu_ref, 3, 3)).is_ok());
+        CHECK(im::morph_erode(mref(mu, 3, 3), mref(se, 3, 3), mmref(mu, 3, 3)).is_ok());
         for (usize i = 0; i < 9; ++i) CHECK(mu[i] == mu_ref[i]);
 
         f64 mf[9] = {1, 9, 2, 8, 3, 7, 4, 6, 5};
         f64 mf_ref[9]{};
-        CHECK(im::medfilt2_f64(mf, 3, 3, 3, 3, mf_ref) == im::ImageStatus::kOk);
-        CHECK(im::medfilt2_f64(mf, 3, 3, 3, 3, mf) == im::ImageStatus::kOk);
+        CHECK(im::medfilt2(mref(mf, 3, 3), 3, 3, mmref(mf_ref, 3, 3)).is_ok());
+        CHECK(im::medfilt2(mref(mf, 3, 3), 3, 3, mmref(mf, 3, 3)).is_ok());
         for (usize i = 0; i < 9; ++i) CHECK_NEAR(mf[i], mf_ref[i], 1e-15);
     }
 
@@ -1080,8 +1223,9 @@ void test_hardening_regressions() {
         // padarray 1-page constant padding along 3rd dim
         const f64 p1[4] = {1, 2, 3, 4};
         f64 pout[12]{};
-        CHECK(im::padarray_f64(p1, 2, 2, 1, 0, 0, 0, 0, 1, 1, im::PadMode::kConstant, 7.0, pout) ==
-              im::ImageStatus::kOk);
+        CHECK(im::padarray(vref(p1, 2, 2, 1), 0, 0, 0, 0, 1, 1, im::PadMode::Constant, 7.0,
+                           mvref(pout, 2, 2, 3))
+                  .is_ok());
         CHECK_NEAR(pout[0], 7.0, 1e-12);
         CHECK_NEAR(pout[4], 1.0, 1e-12);
         CHECK_NEAR(pout[8], 7.0, 1e-12);
@@ -1090,15 +1234,16 @@ void test_hardening_regressions() {
         const f64 neg_img[4] = {1.0, -0.5, 1.0, 1.0};
         f64 gd[4]{};
         const usize s0[1] = {0};
-        CHECK(im::graydist_2d(neg_img, 2, 2, s0, im::GeodesicMetric::kCityblock, gd) ==
-              im::ImageStatus::kInvalidArgument);
+        CHECK(im::graydist_2d(mref(neg_img, 2, 2), s0, im::GeodesicMetric::Cityblock,
+                              mmref(gd, 2, 2))
+                  .code == ErrorCode::InvalidArgument);
 
         // grayconnected rejects NaN tol and skips NaN neighbors
         const f64 nan_img[4] = {0.5, qnan, 0.5, 0.5};
         u8 gc[4]{};
-        CHECK(im::grayconnected_2d(nan_img, 2, 2, 0, 0, qnan, gc) ==
-              im::ImageStatus::kInvalidArgument);
-        CHECK(im::grayconnected_2d(nan_img, 2, 2, 0, 0, 0.1, gc) == im::ImageStatus::kOk);
+        CHECK(im::grayconnected_2d(mref(nan_img, 2, 2), 0, 0, qnan, mmref(gc, 2, 2)).code ==
+              ErrorCode::InvalidArgument);
+        CHECK(im::grayconnected_2d(mref(nan_img, 2, 2), 0, 0, 0.1, mmref(gc, 2, 2)).is_ok());
         CHECK(gc[0] == 1 && gc[1] == 0 && gc[2] == 1);
 
         // reducepoly rejects NaN tol & runs iteratively on long polyline
@@ -1107,29 +1252,30 @@ void test_hardening_regressions() {
             rx[i] = as<f64>(i);
             ry[i] = keel::sin(as<f64>(i) * 0.01);
         }
-        keel::Array<i32> kept;
-        CHECK(im::reducepoly_f64(rx.as_ref(), ry.as_ref(), qnan, kept) ==
-              im::ImageStatus::kInvalidArgument);
-        CHECK(im::reducepoly_f64(rx.as_ref(), ry.as_ref(), 0.01, kept) == im::ImageStatus::kOk);
-        CHECK(kept.size() >= 2 && kept[0] == 0 && kept.back() == 4095);
+        CHECK(im::reducepoly(rx.as_ref(), ry.as_ref(), qnan).error().code ==
+              ErrorCode::InvalidArgument);
+        const auto kept = im::reducepoly(rx.as_ref(), ry.as_ref(), 0.01);
+        CHECK(kept.is_ok());
+        CHECK(kept.value().size() >= 2 && kept.value()[0] == 0 && kept.value().back() == 4095);
 
         // graycomatrix handles huge/Inf values without UB
         const f64 huge[4] = {-inf, 0.5, 1e200, inf};
         f64 glcm[16]{};
-        CHECK(im::graycomatrix(huge, 2, 2, 4, 0, 1, 0.0, 1.0, false, glcm) == im::ImageStatus::kOk);
+        CHECK(im::graycomatrix(mref(huge, 2, 2), 4, 0, 1, 0.0, 1.0, false, mmref(glcm, 4, 4))
+                  .is_ok());
 
-        // morph_erode_f64 preserves NaN when all covered pixels are NaN, ignores single NaN
+        // morph_erode(f64) preserves NaN when all covered pixels are NaN, ignores single NaN
         const f64 fnan[4] = {qnan, qnan, 2.0, 3.0};
         const u8 se1[1] = {1};
         f64 fe[4]{};
-        CHECK(im::morph_erode_f64(fnan, 2, 2, se1, 1, 1, fe) == im::ImageStatus::kOk);
+        CHECK(im::morph_erode(mref(fnan, 2, 2), mref(se1, 1, 1), mmref(fe, 2, 2)).is_ok());
         CHECK(keel::is_nan(fe[0]) && fe[2] == 2.0);
 
         // imnlmfilt_2d rejects dos == 0.0
         keel::Array<f64> nlm_in(21 * 21, 0.5), nlm_out(21 * 21, 0.0);
-        f64 est = 0.0;
-        CHECK(im::imnlmfilt_2d(nlm_in.as_ref(), 21, 21, 0.0, 7, 3, nlm_out.as_mut_ref(), est) ==
-              im::ImageStatus::kInvalidArgument);
+        CHECK(im::imnlmfilt_2d(mref(nlm_in, 21, 21), 0.0, 7, 3, mmref(nlm_out, 21, 21))
+                  .error()
+                  .code == ErrorCode::InvalidArgument);
 
         // region_component_attrs empty component & OOB bounds check
         const i32 pr[1] = {5};
@@ -1137,17 +1283,17 @@ void test_hardening_regressions() {
         const usize offs[3] = {0, 0, 1};
         const f64 mk[4] = {1, 2, 3, 4};
         f64 vals[2]{};
-        CHECK(im::region_component_attrs(pr, pc, offs, 2, 2, 8, im::RegionAttr::kMeanIntensity, mk,
-                                         vals) == im::ImageStatus::kInvalidArgument);
+        CHECK(im::region_component_attrs(pr, pc, offs, 2, 2, 8, im::RegionAttr::MeanIntensity,
+                                         mref(mk, 2, 2), vals)
+                  .code == ErrorCode::InvalidArgument);
 
         // houghlines_2d rejects degenerate rho
         const u8 bw4[4] = {1, 1, 1, 1};
         const f64 th1[1] = {0.0};
         const f64 bad_rho[2] = {1.0, 1.0};
         const im::BoundaryPoint pk[1] = {{0, 0}};
-        keel::Array<im::HoughLine> hl;
-        CHECK(im::houghlines_2d(bw4, 2, 2, th1, bad_rho, pk, 5.0, 1.0, hl) ==
-              im::ImageStatus::kInvalidArgument);
+        CHECK(im::houghlines_2d(mref(bw4, 2, 2), th1, bad_rho, pk, 5.0, 1.0).error().code ==
+              ErrorCode::InvalidArgument);
     }
 }
 
@@ -1223,7 +1369,7 @@ void dump_reference_outputs() {
             im::psnr(a.as_ref(), b.as_ref(), 1.0),
             im::mean2(a.as_ref()),
             im::std2(a.as_ref()),
-            im::ssim(a.as_ref(), b.as_ref(), 16, 16, 1.0),
+            im::ssim(mref(a, 16, 16), mref(b, 16, 16), 1.0).value(),
         };
         dump_ref_vec("quality", qv);
     }
@@ -1231,7 +1377,7 @@ void dump_reference_outputs() {
     // 3. Otsu threshold
     {
         const f64 hc[8] = {10, 40, 20, 2, 1, 15, 50, 12};
-        const im::OtsuResult o = im::otsu_threshold(hc);
+        const im::OtsuResult o = im::otsu_threshold(hc).value();
         const f64 ov[2] = {o.threshold, o.effectiveness};
         dump_ref_vec("otsu", ov);
     }
@@ -1240,33 +1386,33 @@ void dump_reference_outputs() {
     {
         f64 m[36]{}, r[36]{}, g[36]{}, b[36]{};
         for (usize i = 0; i < 36; ++i) m[i] = as<f64>(i + 1) * 5.0;
-        (void)im::demosaic_mhc(m, 6, 6, im::BayerPattern::kRggb, 255.0, r, g, b);
+        (void)im::demosaic_mhc(mref(m, 6, 6), im::BayerPattern::Rggb, 255.0, mmref(r, 6, 6),
+                               mmref(g, 6, 6), mmref(b, 6, 6));
         const f64 interior[6] = {r[14], r[21], g[14], g[21], b[14], b[21]};
         dump_ref_vec("demosaic_interior", interior);
     }
 
     // 5. Texture: graycomatrix + graycoprops
     {
-        const f64 ti[16] = {0.0, 0.25, 0.5, 0.75, 0.25, 0.5, 0.75, 1.0,
-                            0.5, 0.75, 1.0, 0.0, 0.75, 1.0, 0.0, 0.25};
+        const f64 ti[16] = {0.0, 0.25, 0.5,  0.75, 0.25, 0.5, 0.75, 1.0,
+                            0.5, 0.75, 1.0,  0.0,  0.75, 1.0, 0.0,  0.25};
         f64 glcm[16]{};
-        (void)im::graycomatrix(ti, 4, 4, 4, 0, 1, 0.0, 1.0, false, glcm);
+        (void)im::graycomatrix(mref(ti, 4, 4), 4, 0, 1, 0.0, 1.0, false, mmref(glcm, 4, 4));
         dump_ref_vec("glcm", glcm);
-        im::GlcmProps gp{};
-        (void)im::graycoprops(glcm, 4, gp);
+        const im::GlcmProps gp = im::graycoprops(mref(glcm, 4, 4)).value();
         const f64 gpv[4] = {gp.contrast, gp.correlation, gp.energy, gp.homogeneity};
         dump_ref_vec("glcm_props", gpv);
     }
 
-    // 6. Chromadapt (Bradford & Von Kries)
+    // 6. Chromadapt
     {
         const f64 r[3] = {0.3, 0.6, 0.8};
         const f64 g[3] = {0.4, 0.5, 0.2};
         const f64 b[3] = {0.5, 0.2, 0.7};
         f64 or1[3]{}, og1[3]{}, ob1[3]{};
         (void)im::chromadapt_planar(r, g, b, im::Color3{0.8, 0.7, 0.6},
-                                    im::ChromAdaptMethod::kBradford, im::RgbColorSpace::kSrgb,
-                                    or1, og1, ob1);
+                                    im::ChromAdaptMethod::Bradford, im::RgbColorSpace::Srgb, or1,
+                                    og1, ob1);
         const f64 ca1[9] = {or1[0], or1[1], or1[2], og1[0], og1[1], og1[2], ob1[0], ob1[1], ob1[2]};
         dump_ref_vec("chromadapt_bradford", ca1);
     }
@@ -1276,18 +1422,17 @@ void dump_reference_outputs() {
         const f64 r[4] = {0.2, 0.6, 0.4, 0.8};
         const f64 g[4] = {0.1, 0.5, 0.3, 0.7};
         const f64 b[4] = {0.3, 0.7, 0.5, 0.9};
-        im::Color3 iw{}, ig1{}, ig2{};
-        (void)im::illumwhite_planar(r, g, b, ArrayRef<u8>{}, 0.0, iw);
-        (void)im::illumgray_planar(r, g, b, ArrayRef<u8>{}, 0.0, 0.0, 1.0, ig1);
-        (void)im::illumgray_planar(r, g, b, ArrayRef<u8>{}, 0.0, 0.0, 2.0, ig2);
+        const im::Color3 iw = im::illumwhite_planar(r, g, b, ByteRef{}, 0.0).value();
+        const im::Color3 ig1 = im::illumgray_planar(r, g, b, ByteRef{}, 0.0, 0.0, 1.0).value();
+        const im::Color3 ig2 = im::illumgray_planar(r, g, b, ByteRef{}, 0.0, 0.0, 2.0).value();
         const f64 ilv[9] = {iw.c0, iw.c1, iw.c2, ig1.c0, ig1.c1, ig1.c2, ig2.c0, ig2.c1, ig2.c2};
         dump_ref_vec("illum", ilv);
 
         const f64 de[3] = {
             im::delta_e_94(im::Color3{50.0, 20.0, 30.0}, im::Color3{55.0, 25.0, 22.0}),
             im::delta_e_2000(im::Color3{50.0, 20.0, 30.0}, im::Color3{55.0, 25.0, 22.0}),
-            im::delta_e_2000(im::Color3{50.0, 20.0, 30.0}, im::Color3{55.0, 25.0, 22.0},
-                             1.0, 1.0, 1.0, 0.048, 0.014),
+            im::delta_e_2000(im::Color3{50.0, 20.0, 30.0}, im::Color3{55.0, 25.0, 22.0}, 1.0, 1.0,
+                             1.0, 0.048, 0.014),
         };
         dump_ref_vec("colordiff", de);
     }
@@ -1297,35 +1442,35 @@ void dump_reference_outputs() {
         f64 g4[16]{};
         for (usize i = 0; i < 16; ++i) g4[i] = as<f64>(i + 1);
         f64 r_cub[36]{};
-        (void)im::resize_2d(g4, 4, 4, 1, 6, 6, 1.5, 1.5, im::ResizeKernel::kCubic, true, r_cub);
+        (void)im::resize_2d(mref(g4, 4, 4),
+                            im::Resize2DOptions{1.5, 1.5, im::ResizeKernel::Cubic, true},
+                            mmref(r_cub, 6, 6));
         dump_ref_vec("resize_cubic", r_cub);
 
-        usize oh = 0, ow = 0;
-        im::rotate_2d_dims(4, 4, 30.0, false, oh, ow);
-        keel::Array<f64> rot(oh * ow, 0.0);
-        (void)im::rotate_2d(g4, 4, 4, 1, 30.0, im::RotateInterp::kBilinear, false,
-                            rot.as_mut_ref(), oh, ow);
+        const im::ImageDims2D dims = im::rotate_2d_dims(4, 4, 30.0, false);
+        keel::Array<f64> rot(dims.height * dims.width, 0.0);
+        (void)im::rotate_2d(mref(g4, 4, 4), 30.0, im::RotateInterp::Bilinear, false,
+                            mmref(rot, dims.height, dims.width));
         dump_ref_vec("rotate_30_bilin", rot.as_ref());
 
         f64 pyr_r[4]{};
-        (void)im::pyramid_reduce_2d(g4, 4, 4, 1, pyr_r);
+        (void)im::pyramid_reduce_2d(mref(g4, 4, 4), mmref(pyr_r, 2, 2));
         dump_ref_vec("pyr_reduce", pyr_r);
     }
 
-    // 9. 2D FIR: fsamp2 (real & complex), ftrans2, fwind1, fwind2
+    // 9. 2D FIR: fsamp2 (real & complex), ftrans2
     {
         const f64 hd_r[9] = {0, 0, 0, 0, 1, 0, 0, 0, 0};
         f64 fs_r[9]{};
-        (void)im::fsamp2_real(hd_r, 3, 3, fs_r);
+        (void)im::fsamp2(mref(hd_r, 3, 3), mmref(fs_r, 3, 3));
         dump_ref_vec("fsamp2_real", fs_r);
 
         const c64 hd_c[9] = {
-            c64(1.0, 1.0), c64(4.0, 0.0), c64(7.0, 0.0),
-            c64(2.0, 0.0), c64(5.0, -2.0), c64(8.0, 0.0),
-            c64(3.0, 0.0), c64(6.0, 0.0), c64(9.0, 0.0),
+            c64(1.0, 1.0), c64(4.0, 0.0),  c64(7.0, 0.0), c64(2.0, 0.0), c64(5.0, -2.0),
+            c64(8.0, 0.0), c64(3.0, 0.0),  c64(6.0, 0.0), c64(9.0, 0.0),
         };
         c64 fs_c[9]{};
-        (void)im::fsamp2_complex(hd_c, 3, 3, fs_c);
+        (void)im::fsamp2(mref(hd_c, 3, 3), mmref(fs_c, 3, 3));
         f64 fs_c_flat[18]{};
         for (usize i = 0; i < 9; ++i) {
             fs_c_flat[2 * i] = fs_c[i].real();
@@ -1334,24 +1479,22 @@ void dump_reference_outputs() {
         dump_ref_vec("fsamp2_complex", fs_c_flat);
 
         const f64 b1[5] = {0.1, 0.2, 0.4, 0.2, 0.1};
-        keel::Array<f64> ft;
-        usize fh = 0, fw = 0;
-        (void)im::ftrans2(b1, ArrayRef<f64>{}, 0, 0, ft, fh, fw);
-        dump_ref_vec("ftrans2", ft.as_ref());
+        const auto ft = im::ftrans2(b1).value();
+        dump_ref_vec("ftrans2", ft.data.as_ref());
     }
 
-    // 10. Box / guided filter & contrast (stretchlim, imadjust, multithresh, entropy)
+    // 10. Box / guided filter & contrast
     {
         f64 a[25]{};
         for (usize i = 0; i < 25; ++i) a[i] = as<f64>(i + 1) / 25.0;
         f64 bf[25]{}, gf[25]{};
-        (void)im::box_filter_2d_replicate(a, 5, 5, 3, bf);
+        (void)im::box_filter_2d_replicate(mref(a, 5, 5), 3, mmref(bf, 5, 5));
         dump_ref_vec("imboxfilt", bf);
-        (void)im::guided_filter_gray(a, ArrayRef<f64>{}, 5, 5, 3, 0.01, gf);
+        (void)im::guided_filter_gray(mref(a, 5, 5), {}, 3, 0.01, mmref(gf, 5, 5));
         dump_ref_vec("imguidedfilter", gf);
 
         f64 sl[2]{};
-        (void)im::stretchlim_unit(a, 25, 1, 65536, 0.01, 0.99, sl);
+        (void)im::stretchlim_unit(mref(a, 25, 1), 65536, 0.01, 0.99, sl);
         dump_ref_vec("stretchlim", sl);
 
         f64 adj[25]{};
@@ -1359,68 +1502,73 @@ void dump_reference_outputs() {
         dump_ref_vec("imadjust", adj);
 
         f64 mt2[2]{};
-        f64 mteff = 0.0;
-        (void)im::multithresh_otsu(a, 2, false, mt2, mteff);
+        const f64 mteff = im::multithresh_otsu(a, 2, false, mt2).value();
         const f64 mt_out[3] = {mt2[0], mt2[1], mteff};
         dump_ref_vec("multithresh2", mt_out);
     }
 
-    // 11. Morphology: imerode, imdilate, imreconstruct, imfill, imregionalmax, imhmax, imhmin
+    // 11. Morphology
     {
         const f64 a[16] = {0.1, 0.4, 0.2, 0.3, 0.5, 0.9, 0.6, 0.2,
                            0.3, 0.7, 0.8, 0.4, 0.2, 0.3, 0.5, 0.1};
         const u8 se[9] = {0, 1, 0, 1, 1, 1, 0, 1, 0};
         f64 er[16]{}, di[16]{}, hm[16]{}, hmin[16]{};
-        (void)im::morph_erode_f64(a, 4, 4, se, 3, 3, er);
-        (void)im::morph_dilate_f64(a, 4, 4, se, 3, 3, di);
+        (void)im::morph_erode(mref(a, 4, 4), mref(se, 3, 3), mmref(er, 4, 4));
+        (void)im::morph_dilate(mref(a, 4, 4), mref(se, 3, 3), mmref(di, 4, 4));
         dump_ref_vec("imerode_f64", er);
         dump_ref_vec("imdilate_f64", di);
 
         u8 rmax[16]{}, rmin[16]{};
-        (void)im::imregionalmax_2d(a, 4, 4, 8, rmax);
-        (void)im::imregionalmin_2d(a, 4, 4, 8, rmin);
+        (void)im::imregionalmax_2d(mref(a, 4, 4), 8, mmref(rmax, 4, 4));
+        (void)im::imregionalmin_2d(mref(a, 4, 4), 8, mmref(rmin, 4, 4));
         dump_ref_u8("imregionalmax", rmax);
         dump_ref_u8("imregionalmin", rmin);
 
-        (void)im::imhmax_2d(a, 4, 4, 0.25, 8, hm);
-        (void)im::imhmin_2d(a, 4, 4, 0.25, 8, hmin);
+        (void)im::imhmax_2d(mref(a, 4, 4), 0.25, 8, mmref(hm, 4, 4));
+        (void)im::imhmin_2d(mref(a, 4, 4), 0.25, 8, mmref(hmin, 4, 4));
         dump_ref_vec("imhmax", hm);
         dump_ref_vec("imhmin", hmin);
 
         const u8 hole[25] = {
-            0, 0, 0, 0, 0,
-            0, 1, 1, 1, 0,
-            0, 1, 0, 1, 0,
-            0, 1, 1, 1, 0,
-            0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 1, 0,
+            1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0,
         };
         u8 filled[25]{};
-        (void)im::imfill_holes_binary(hole, 5, 5, 4, filled);
+        (void)im::imfill_holes(mref(hole, 5, 5), 4, mmref(filled, 5, 5));
         dump_ref_u8("imfill_bin", filled);
     }
 
-    // 12. Filters: fspecial, imfilter, medfilt2, ordfilt2, stdfilt, rangefilt, wiener2, convmtx2, freqz2
+    // 12. Filters
     {
-        im::Kernel2D kg, kl, kd, km, ku;
-        (void)im::fspecial_gaussian(5, 5, 1.2, kg);
-        (void)im::fspecial_log(5, 5, 0.8, kl);
-        (void)im::fspecial_disk(2.5, kd);
-        (void)im::fspecial_motion(7.0, 35.0, km);
-        (void)im::fspecial_unsharp(0.3, ku);
-        dump_ref_vec("fspecial_gauss", kg.data_col_major.as_ref());
-        dump_ref_vec("fspecial_log", kl.data_col_major.as_ref());
-        dump_ref_vec("fspecial_disk", kd.data_col_major.as_ref());
-        dump_ref_vec("fspecial_motion", km.data_col_major.as_ref());
-        dump_ref_vec("fspecial_unsharp", ku.data_col_major.as_ref());
+        const auto kg = im::fspecial_gaussian(5, 5, 1.2).value();
+        const auto kl = im::fspecial_log(5, 5, 0.8).value();
+        const auto kd = im::fspecial_disk(2.5).value();
+        const auto km = im::fspecial_motion(7.0, 35.0).value();
+        const auto ku = im::fspecial_unsharp(0.3).value();
+        dump_ref_vec("fspecial_gauss", kg.data.as_ref());
+        dump_ref_vec("fspecial_log", kl.data.as_ref());
+        dump_ref_vec("fspecial_disk", kd.data.as_ref());
+        dump_ref_vec("fspecial_motion", km.data.as_ref());
+        dump_ref_vec("fspecial_unsharp", ku.data.as_ref());
 
         const f64 x[9] = {1, 4, 7, 2, 5, 8, 3, 6, 9};
         const f64 k[4] = {1, 3, 2, 4};
         f64 f_fc[16]{}, f_fv[16]{}, f_fr[16]{}, f_sc[9]{}, f_sv[9]{};
-        (void)im::imfilter_2d(x, 3, 3, k, 2, 2, im::PadMode::kConstant, 0.0, true, false, f_fc);
-        (void)im::imfilter_2d(x, 3, 3, k, 2, 2, im::PadMode::kConstant, 0.0, true, true, f_fv);
-        (void)im::imfilter_2d(x, 3, 3, k, 2, 2, im::PadMode::kReplicate, 0.0, true, false, f_fr);
-        (void)im::imfilter_2d(x, 3, 3, k, 2, 2, im::PadMode::kConstant, 0.0, false, false, f_sc);
-        (void)im::imfilter_2d(x, 3, 3, k, 2, 2, im::PadMode::kConstant, 0.0, false, true, f_sv);
+        (void)im::imfilter_2d(mref(x, 3, 3), mref(k, 2, 2),
+                              im::ImfilterOptions{im::PadMode::Constant, 0.0, true, false},
+                              mmref(f_fc, 4, 4));
+        (void)im::imfilter_2d(mref(x, 3, 3), mref(k, 2, 2),
+                              im::ImfilterOptions{im::PadMode::Constant, 0.0, true, true},
+                              mmref(f_fv, 4, 4));
+        (void)im::imfilter_2d(mref(x, 3, 3), mref(k, 2, 2),
+                              im::ImfilterOptions{im::PadMode::Replicate, 0.0, true, false},
+                              mmref(f_fr, 4, 4));
+        (void)im::imfilter_2d(mref(x, 3, 3), mref(k, 2, 2),
+                              im::ImfilterOptions{im::PadMode::Constant, 0.0, false, false},
+                              mmref(f_sc, 3, 3));
+        (void)im::imfilter_2d(mref(x, 3, 3), mref(k, 2, 2),
+                              im::ImfilterOptions{im::PadMode::Constant, 0.0, false, true},
+                              mmref(f_sv, 3, 3));
         dump_ref_vec("imfilter_full_corr", f_fc);
         dump_ref_vec("imfilter_full_conv", f_fv);
         dump_ref_vec("imfilter_full_repl", f_fr);
@@ -1431,11 +1579,12 @@ void dump_reference_outputs() {
         for (usize i = 0; i < 16; ++i) a16[i] = keel::sin(as<f64>(i + 1) * 0.7) * 5.0 + 10.0;
         f64 m2[16]{}, sf[16]{}, rf[16]{}, w2[16]{};
         const u8 dom9[9] = {1, 1, 1, 1, 1, 1, 1, 1, 1};
-        (void)im::medfilt2_f64(a16, 4, 4, 3, 3, m2);
-        (void)im::stdfilt_2d(a16, 4, 4, dom9, 3, 3, sf);
-        (void)im::rangefilt_2d(a16, 4, 4, dom9, 3, 3, rf);
-        f64 wnoise = 0.0;
-        (void)im::wiener2_2d(a16, 4, 4, 3, 3, Limits<f64>::quiet_nan(), w2, wnoise);
+        (void)im::medfilt2(mref(a16, 4, 4), 3, 3, mmref(m2, 4, 4));
+        (void)im::stdfilt_2d(mref(a16, 4, 4), mref(dom9, 3, 3), mmref(sf, 4, 4));
+        (void)im::rangefilt_2d(mref(a16, 4, 4), mref(dom9, 3, 3), mmref(rf, 4, 4));
+        const f64 wnoise =
+            im::wiener2_2d(mref(a16, 4, 4), 3, 3, Limits<f64>::quiet_nan(), mmref(w2, 4, 4))
+                .value();
         dump_ref_vec("medfilt2", m2);
         dump_ref_vec("stdfilt", sf);
         dump_ref_vec("rangefilt", rf);
@@ -1444,40 +1593,41 @@ void dump_reference_outputs() {
         dump_ref_vec("wiener2_noise", wn);
 
         f64 cm2[16 * 9]{};
-        (void)im::convmtx2_f64(k, 2, 2, 3, 3, cm2);
+        (void)im::convmtx2(mref(k, 2, 2), 3, 3, mmref(cm2, 16, 9));
         dump_ref_vec("convmtx2", ArrayRef<f64>(cm2, 16 * 9));
     }
 
     // 13. Transforms & deconvolution
     {
         f64 dm[16]{};
-        (void)im::dct_matrix(4, dm);
+        (void)im::dct_matrix(mmref(dm, 4, 4));
         dump_ref_vec("dctmtx", dm);
 
         f64 a16[16]{}, d2[16]{}, id2[16]{};
         for (usize i = 0; i < 16; ++i) a16[i] = as<f64>(i + 1) * 0.5;
-        (void)im::dct_2d(a16, 4, 4, d2);
-        (void)im::idct_2d(d2, 4, 4, id2);
+        (void)im::dct_2d(mref(a16, 4, 4), mmref(d2, 4, 4));
+        (void)im::idct_2d(mref(d2, 4, 4), mmref(id2, 4, 4));
         dump_ref_vec("dct2", d2);
         dump_ref_vec("idct2", id2);
 
         f64 sat[25]{};
-        (void)im::integral_image_2d(a16, 4, 4, sat);
+        (void)im::integral_image_2d(mref(a16, 4, 4), mmref(sat, 5, 5));
         dump_ref_vec("integral2d", sat);
 
         const f64 t2[4] = {1, 3, 2, 4};
         f64 b5[25]{};
         for (usize i = 0; i < 25; ++i) b5[i] = 0.3;
-        b5[1 * 5 + 1] = 0.1; b5[2 * 5 + 1] = 0.2;
-        b5[1 * 5 + 2] = 0.3; b5[2 * 5 + 2] = 0.4;
+        b5[1 * 5 + 1] = 0.1;
+        b5[2 * 5 + 1] = 0.2;
+        b5[1 * 5 + 2] = 0.3;
+        b5[2 * 5 + 2] = 0.4;
         f64 nxc[36]{};
-        (void)im::normxcorr2(t2, 2, 2, b5, 5, 5, nxc);
+        (void)im::normxcorr2(mref(t2, 2, 2), mref(b5, 5, 5), mmref(nxc, 6, 6));
         dump_ref_vec("normxcorr2", nxc);
 
-        im::Kernel2D psf;
-        (void)im::fspecial_gaussian(3, 3, 0.8, psf);
+        const auto psf = im::fspecial_gaussian(3, 3, 0.8).value();
         c64 otf[16]{};
-        (void)im::psf_to_otf(psf.data_col_major.as_ref(), 3, 3, 4, 4, otf);
+        (void)im::psf_to_otf(psf.view(), mmref(otf, 4, 4));
         f64 otf_flat[32]{};
         for (usize i = 0; i < 16; ++i) {
             otf_flat[2 * i] = otf[i].real();
@@ -1487,68 +1637,63 @@ void dump_reference_outputs() {
 
         keel::Array<f64> et_in(8 * 8, 0.0), et_out(8 * 8, 0.0);
         for (usize i = 0; i < 64; ++i) et_in[i] = keel::cos(as<f64>(i) * 0.3) * 0.5 + 0.5;
-        (void)im::edgetaper_2d(et_in.as_ref(), 8, 8, psf.data_col_major.as_ref(), 3, 3,
-                               et_out.as_mut_ref());
+        (void)im::edgetaper_2d(mref(et_in, 8, 8), psf.view(), mmref(et_out, 8, 8));
         dump_ref_vec("edgetaper", et_out.as_ref());
 
         f64 wnr_out[64]{};
         const f64 ns[1] = {0.01};
         const f64 ic[1] = {1.0};
-        (void)im::deconvwnr_2d(et_in.as_ref(), 8, 8, psf.data_col_major.as_ref(), 3, 3, ns, ic,
-                               wnr_out);
+        (void)im::deconvwnr_2d(mref(et_in, 8, 8), psf.view(), ns, ic, mmref(wnr_out, 8, 8));
         dump_ref_vec("deconvwnr", wnr_out);
     }
 
-    // 14. Regions: bwlabel, bwperim, bweuler, bwdist, regionprops
+    // 14. Regions
     {
         const u8 bw[25] = {
-            1, 1, 0, 0, 0,
-            1, 1, 0, 1, 1,
-            0, 0, 0, 1, 1,
-            0, 1, 1, 0, 0,
-            0, 1, 1, 0, 1,
+            1, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0,
+            1, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1,
         };
         i32 lab[25]{};
-        i32 nlab = 0;
-        (void)im::bwlabel_2d(bw, 5, 5, 8, lab, nlab);
+        const i32 nlab = im::bwlabel_2d(mref(bw, 5, 5), 8, mmref(lab, 5, 5)).value();
         f64 lab_f[25]{};
         for (usize i = 0; i < 25; ++i) lab_f[i] = as<f64>(lab[i]);
         dump_ref_vec("bwlabel8", lab_f);
 
         u8 per[25]{};
-        (void)im::bwperim_2d(bw, 5, 5, 4, per);
+        (void)im::bwperim_2d(mref(bw, 5, 5), 4, mmref(per, 5, 5));
         dump_ref_u8("bwperim4", per);
 
-        f64 eu8 = 0.0, eu4 = 0.0;
-        (void)im::bweuler_2d(bw, 5, 5, 8, eu8);
-        (void)im::bweuler_2d(bw, 5, 5, 4, eu4);
+        const f64 eu8 = im::bweuler_2d(mref(bw, 5, 5), 8).value();
+        const f64 eu4 = im::bweuler_2d(mref(bw, 5, 5), 4).value();
         const f64 euv[2] = {eu8, eu4};
         dump_ref_vec("bweuler", euv);
 
         f64 dist[25]{};
-        (void)im::bwdist_euclidean_2d(bw, 5, 5, dist);
+        (void)im::bwdist_euclidean_2d(mref(bw, 5, 5), mmref(dist, 5, 5));
         dump_ref_vec("bwdist", dist);
 
-        keel::Array<im::RegionProps2D> props;
-        (void)im::region_props_2d(lab, 5, 5, nlab,
-                                  im::kRegionPropEllipse | im::kRegionPropPerimeter, props);
+        const auto props = im::region_props_2d(mref(lab, 5, 5), nlab,
+                                               im::kRegionPropEllipse | im::kRegionPropPerimeter)
+                               .value();
         if (!props.empty()) {
             const auto& p = props[0];
             const f64 pv[8] = {
-                as<f64>(p.area), p.centroid_x + 1.0, p.centroid_y + 1.0, p.major_axis_length,
-                p.minor_axis_length, p.eccentricity, p.orientation_deg, p.equiv_diameter};
+                as<f64>(p.area),     p.centroid_x + 1.0, p.centroid_y + 1.0, p.major_axis_length,
+                p.minor_axis_length, p.eccentricity,     p.orientation_deg,  p.equiv_diameter};
             dump_ref_vec("regionprops0", pv);
         }
     }
 
-    // 15. Features & segmentation: imgradientxy, cornermetric, dice/jaccard, poly2mask, graydist, regionfill
+    // 15. Features & segmentation
     {
         const f64 a[12] = {1, 2, 3, 4, 5, 6, 9, 10, 11, 16, 17, 18};
         f64 gx[12]{}, gy[12]{};
-        (void)im::imgradientxy_2d(a, 3, 4, im::GradientMethod::kSobel, gx, gy);
+        (void)im::imgradientxy_2d(mref(a, 3, 4), im::GradientMethod::Sobel, mmref(gx, 3, 4),
+                                  mmref(gy, 3, 4));
         dump_ref_vec("gradxy_sobel_x", gx);
         dump_ref_vec("gradxy_sobel_y", gy);
-        (void)im::imgradientxy_2d(a, 3, 4, im::GradientMethod::kCentral, gx, gy);
+        (void)im::imgradientxy_2d(mref(a, 3, 4), im::GradientMethod::Central, mmref(gx, 3, 4),
+                                  mmref(gy, 3, 4));
         dump_ref_vec("gradxy_central_x", gx);
         dump_ref_vec("gradxy_central_y", gy);
 
@@ -1556,20 +1701,21 @@ void dump_reference_outputs() {
         for (usize c = 2; c <= 5; ++c) {
             for (usize r = 2; r <= 5; ++r) sq[c * 8 + r] = 1.0;
         }
-        (void)im::cornermetric_2d(sq.as_ref(), 8, 8, im::CornerMethod::kHarris, 0.04,
-                                  ArrayRef<f64>{}, cm.as_mut_ref());
+        (void)im::cornermetric_2d(mref(sq, 8, 8), im::CornerMethod::Harris, 0.04, {},
+                                  mmref(cm, 8, 8));
         dump_ref_vec("corner_harris", cm.as_ref());
 
-        const f64 px[4] = {2.0, 5.0, 5.0, 2.0};
-        const f64 py[4] = {2.0, 2.0, 5.0, 5.0};
+        const f64 px[4] = {1.0, 4.0, 4.0, 1.0};
+        const f64 py[4] = {1.0, 1.0, 4.0, 4.0};
         u8 pm[36]{};
-        (void)im::poly2mask_2d(px, py, 6, 6, pm);
+        (void)im::poly2mask_2d(px, py, mmref(pm, 6, 6));
         dump_ref_u8("poly2mask", pm);
 
         f64 gimg[16]{}, gdist[16]{};
         for (usize i = 0; i < 16; ++i) gimg[i] = 1.0 + 0.2 * as<f64>(i);
         const usize s0[1] = {0};
-        (void)im::graydist_2d(gimg, 4, 4, s0, im::GeodesicMetric::kQuasiEuclidean, gdist);
+        (void)im::graydist_2d(mref(gimg, 4, 4), s0, im::GeodesicMetric::QuasiEuclidean,
+                              mmref(gdist, 4, 4));
         dump_ref_vec("graydist_qe", gdist);
 
         keel::Array<f64> hf(5 * 5, 0.0), ho(5 * 5, 0.0);
@@ -1579,7 +1725,7 @@ void dump_reference_outputs() {
         u8 hm[25]{};
         hm[2 * 5 + 2] = 1;
         hm[2 * 5 + 3] = 1;
-        (void)im::regionfill_2d(hf.as_ref(), hm, 5, 5, ho.as_mut_ref());
+        (void)im::regionfill_2d(mref(hf, 5, 5), mref(hm, 5, 5), mmref(ho, 5, 5));
         dump_ref_vec("regionfill", ho.as_ref());
 
         keel::Array<f64> gw_in(8 * 8, 0.0), gw_out(8 * 8, 0.0);
@@ -1588,7 +1734,7 @@ void dump_reference_outputs() {
                 gw_in[c * 8 + r] = keel::sin(as<f64>(r) * 0.5) + keel::cos(as<f64>(c) * 0.3);
             }
         }
-        (void)im::gradientweight_2d(gw_in.as_ref(), 8, 8, 1.5, 1.5, 2.0, 0.1, gw_out.as_mut_ref());
+        (void)im::gradientweight_2d(mref(gw_in, 8, 8), 1.5, 1.5, 2.0, 0.1, mmref(gw_out, 8, 8));
         dump_ref_vec("gradientweight", gw_out.as_ref());
     }
 }
@@ -1603,6 +1749,7 @@ int main(i32 argc, char** argv) {
         }
     }
 
+    test_raster_bridge();
     test_color();
     test_quality();
     test_threshold();

@@ -126,13 +126,12 @@ void fft2_col_major(ArrayRef<c64> src, MutArrayRef<c64> dst, usize h, usize w,
 
 } // namespace
 
-ImageStatus dct_matrix(usize n, MutArrayRef<f64> out_col_major) noexcept {
-    if (out_col_major.size() != n * n) {
-        return ImageStatus::kInvalidArgument;
+Error dct_matrix(MutMatRef<f64> out) noexcept {
+    if (out.empty() || out.rows() != out.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (n == 0) {
-        return ImageStatus::kOk;
-    }
+    const usize n = out.rows();
+    f64* out_col_major = out.data();
     const f64 nd = as<f64>(n);
     const f64 w0 = sqrt(1.0 / nd);
     const f64 wk = sqrt(2.0 / nd);
@@ -144,18 +143,18 @@ ImageStatus dct_matrix(usize n, MutArrayRef<f64> out_col_major) noexcept {
             out_col_major[col * n + k] = w * cos(pi_over_2n * as<f64>(k) * two_n_plus_1);
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus dct_2d(ArrayRef<f64> in_col_major, usize height, usize width,
-                   MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    const usize total = height * width;
-    if (in_col_major.size() != total || out_col_major.size() != total) {
-        return ImageStatus::kInvalidArgument;
+Error dct_2d(MatRef<f64> in, MutMatRef<f64> out, Allocator* alloc) {
+    if (in.empty() || out.rows() != in.rows() || out.cols() != in.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (total == 0) {
-        return ImageStatus::kOk;
-    }
+    const usize height = in.rows();
+    const usize width = in.cols();
+    const usize total = in.size();
+    const ArrayRef<f64> in_col_major(in.data(), total);
+    MutArrayRef<f64> out_col_major(out.data(), total);
     Allocator* a = alloc ? alloc : default_allocator();
     const usize max_dim = max(height, width);
     Array<f64> tmp(a);
@@ -193,18 +192,18 @@ ImageStatus dct_2d(ArrayRef<f64> in_col_major, usize height, usize width,
             out_col_major[c * height + r] = line_out[c];
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus idct_2d(ArrayRef<f64> in_col_major, usize height, usize width,
-                    MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    const usize total = height * width;
-    if (in_col_major.size() != total || out_col_major.size() != total) {
-        return ImageStatus::kInvalidArgument;
+Error idct_2d(MatRef<f64> in, MutMatRef<f64> out, Allocator* alloc) {
+    if (in.empty() || out.rows() != in.rows() || out.cols() != in.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (total == 0) {
-        return ImageStatus::kOk;
-    }
+    const usize height = in.rows();
+    const usize width = in.cols();
+    const usize total = in.size();
+    const ArrayRef<f64> in_col_major(in.data(), total);
+    MutArrayRef<f64> out_col_major(out.data(), total);
     Allocator* a = alloc ? alloc : default_allocator();
     const usize max_dim = max(height, width);
     Array<f64> tmp(a);
@@ -243,20 +242,21 @@ ImageStatus idct_2d(ArrayRef<f64> in_col_major, usize height, usize width,
             out_col_major[c * height + r] = line_out[c];
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus integral_image_2d(ArrayRef<f64> in_col_major, usize height, usize width,
-                              MutArrayRef<f64> out_sat_col_major) noexcept {
+Error integral_image_2d(MatRef<f64> in, MutMatRef<f64> out_sat) noexcept {
+    if (in.empty()) return Error{ErrorCode::InvalidArgument, 0};
+    const usize height = in.rows();
+    const usize width = in.cols();
     const usize h1 = height + 1;
     const usize w1 = width + 1;
-    if (in_col_major.size() != height * width || out_sat_col_major.size() != h1 * w1) {
-        return ImageStatus::kInvalidArgument;
+    if (out_sat.rows() != h1 || out_sat.cols() != w1) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
+    const f64* in_col_major = in.data();
+    MutArrayRef<f64> out_sat_col_major(out_sat.data(), out_sat.size());
     fill(out_sat_col_major.begin(), out_sat_col_major.end(), 0.0);
-    if (height == 0 || width == 0) {
-        return ImageStatus::kOk;
-    }
     for (usize c = 0; c < width; ++c) {
         const usize cb = (c + 1) * h1;
         const usize cl = c * h1;
@@ -267,23 +267,25 @@ ImageStatus integral_image_2d(ArrayRef<f64> in_col_major, usize height, usize wi
                                        - out_sat_col_major[cl + r] + in_col_major[in_col + r];
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus integral_image_3d(ArrayRef<f64> in_col_major, usize height, usize width, usize depth,
-                              MutArrayRef<f64> out_sat_col_major) noexcept {
+Error integral_image_3d(VolRef<f64> in, MutVolRef<f64> out_sat) noexcept {
+    if (in.empty()) return Error{ErrorCode::InvalidArgument, 0};
+    const usize height = in.extent(0);
+    const usize width = in.extent(1);
+    const usize depth = in.extent(2);
     const usize h1 = height + 1;
     const usize w1 = width + 1;
     const usize d1 = depth + 1;
+    if (out_sat.extent(0) != h1 || out_sat.extent(1) != w1 || out_sat.extent(2) != d1) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
     const usize plane1 = h1 * w1;
     const usize plane_in = height * width;
-    if (in_col_major.size() != plane_in * depth || out_sat_col_major.size() != plane1 * d1) {
-        return ImageStatus::kInvalidArgument;
-    }
+    const f64* in_col_major = in.data();
+    MutArrayRef<f64> out_sat_col_major(out_sat.data(), out_sat.size());
     fill(out_sat_col_major.begin(), out_sat_col_major.end(), 0.0);
-    if (height == 0 || width == 0 || depth == 0) {
-        return ImageStatus::kOk;
-    }
     auto idx = [&](usize r, usize c, usize p) noexcept -> usize {
         return p * plane1 + c * h1 + r;
     };
@@ -302,31 +304,33 @@ ImageStatus integral_image_3d(ArrayRef<f64> in_col_major, usize height, usize wi
             }
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus phantom_ellipses(PhantomModel model, MutArrayRef<f64> out_10x6_col_major) noexcept {
-    if (out_10x6_col_major.size() != 60) {
-        return ImageStatus::kInvalidArgument;
+Error phantom_ellipses(PhantomModel model, MutMatRef<f64> out_10x6) noexcept {
+    if (out_10x6.rows() != 10u || out_10x6.cols() != 6u) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    const f64 (*src)[6] = (model == PhantomModel::kSheppLogan) ? kSheppLogan : kModSheppLogan;
+    f64* out_10x6_col_major = out_10x6.data();
+    const f64 (*src)[6] = (model == PhantomModel::SheppLogan) ? kSheppLogan : kModSheppLogan;
     for (usize r = 0; r < 10; ++r) {
         for (usize c = 0; c < 6; ++c) {
             out_10x6_col_major[c * 10 + r] = src[r][c];
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus phantom_from_ellipses(ArrayRef<f64> ellipses_col_major, usize num_ellipses, usize n,
-                                  MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    if (ellipses_col_major.size() != num_ellipses * 6 || out_col_major.size() != n * n) {
-        return ImageStatus::kInvalidArgument;
+Error phantom_from_ellipses(MatRef<f64> ellipses_nx6, MutMatRef<f64> out_nxn, Allocator* alloc) {
+    if (ellipses_nx6.empty() || ellipses_nx6.cols() != 6u || out_nxn.empty() ||
+        out_nxn.rows() != out_nxn.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
+    const usize num_ellipses = ellipses_nx6.rows();
+    const usize n = out_nxn.rows();
+    const f64* ellipses_col_major = ellipses_nx6.data();
+    MutArrayRef<f64> out_col_major(out_nxn.data(), out_nxn.size());
     fill(out_col_major.begin(), out_col_major.end(), 0.0);
-    if (n == 0 || num_ellipses == 0) {
-        return ImageStatus::kOk;
-    }
     Allocator* a = alloc ? alloc : default_allocator();
     Array<f64> xvals(a);
     xvals.resize(n);
@@ -368,19 +372,19 @@ ImageStatus phantom_from_ellipses(ArrayRef<f64> ellipses_col_major, usize num_el
             }
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus checkerboard(usize side, usize tiles_y, usize tiles_x, MutArrayRef<f64> out_col_major,
-                         Allocator* alloc) {
+Error checkerboard(usize side, usize tiles_y, usize tiles_x, MutMatRef<f64> out, Allocator* alloc) {
+    if (side == 0 || tiles_y == 0 || tiles_x == 0 || out.empty()) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
     const usize h = 2 * tiles_y * side;
     const usize w = 2 * tiles_x * side;
-    if (out_col_major.size() != h * w) {
-        return ImageStatus::kInvalidArgument;
+    if (out.rows() != h || out.cols() != w) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (h == 0 || w == 0 || side == 0) {
-        return ImageStatus::kOk;
-    }
+    f64* out_col_major = out.data();
     Allocator* a = alloc ? alloc : default_allocator();
     const usize s2 = 2 * side;
     Array<f64> x(a);
@@ -403,17 +407,20 @@ ImageStatus checkerboard(usize side, usize tiles_y, usize tiles_x, MutArrayRef<f
             out_col_major[col_off + r] = ((xr * xc < 0.0) ? 1.0 : 0.0) * dim;
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus psf_to_otf(ArrayRef<f64> psf_col_major, usize in_h, usize in_w, usize out_h,
-                       usize out_w, MutArrayRef<c64> out_otf_col_major, Allocator* alloc) {
-    if (in_h == 0 || in_w == 0 || out_h < in_h || out_w < in_w) {
-        return ImageStatus::kInvalidArgument;
+Error psf_to_otf(MatRef<f64> psf, MutMatRef<c64> out_otf, Allocator* alloc) {
+    if (psf.empty() || out_otf.empty() || out_otf.rows() < psf.rows() ||
+        out_otf.cols() < psf.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (psf_col_major.size() != in_h * in_w || out_otf_col_major.size() != out_h * out_w) {
-        return ImageStatus::kInvalidArgument;
-    }
+    const usize in_h = psf.rows();
+    const usize in_w = psf.cols();
+    const usize out_h = out_otf.rows();
+    const usize out_w = out_otf.cols();
+    const f64* psf_col_major = psf.data();
+    MutArrayRef<c64> out_otf_col_major(out_otf.data(), out_otf.size());
     Allocator* a = alloc ? alloc : default_allocator();
     const usize out_n = out_h * out_w;
     Array<c64> shifted(a);
@@ -429,17 +436,20 @@ ImageStatus psf_to_otf(ArrayRef<f64> psf_col_major, usize in_h, usize in_w, usiz
     }
     fft2_col_major(shifted.as_ref(), out_otf_col_major, out_h, out_w,
                    keel::fft::FftDirection::Forward);
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus otf_to_psf(ArrayRef<c64> otf_col_major, usize in_h, usize in_w, usize out_h,
-                       usize out_w, MutArrayRef<c64> out_psf_col_major, Allocator* alloc) {
-    if (in_h == 0 || in_w == 0 || out_h == 0 || out_w == 0 || out_h > in_h || out_w > in_w) {
-        return ImageStatus::kInvalidArgument;
+Error otf_to_psf(MatRef<c64> otf, MutMatRef<c64> out_psf, Allocator* alloc) {
+    if (otf.empty() || out_psf.empty() || out_psf.rows() > otf.rows() ||
+        out_psf.cols() > otf.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (otf_col_major.size() != in_h * in_w || out_psf_col_major.size() != out_h * out_w) {
-        return ImageStatus::kInvalidArgument;
-    }
+    const usize in_h = otf.rows();
+    const usize in_w = otf.cols();
+    const usize out_h = out_psf.rows();
+    const usize out_w = out_psf.cols();
+    const ArrayRef<c64> otf_col_major(otf.data(), otf.size());
+    c64* out_psf_col_major = out_psf.data();
     Allocator* a = alloc ? alloc : default_allocator();
     const usize in_n = in_h * in_w;
     Array<c64> inv(a);
@@ -447,7 +457,6 @@ ImageStatus otf_to_psf(ArrayRef<c64> otf_col_major, usize in_h, usize in_w, usiz
     fft2_col_major(otf_col_major, inv.as_mut_ref(), in_h, in_w,
                    keel::fft::FftDirection::Inverse);
 
-    // Circular shift by +floor(outsize / 2) and crop top-left out_h x out_w.
     const i64 shift_r = as<i64>(out_h / 2);
     const i64 shift_c = as<i64>(out_w / 2);
     for (usize c = 0; c < out_w; ++c) {
@@ -457,26 +466,29 @@ ImageStatus otf_to_psf(ArrayRef<c64> otf_col_major, usize in_h, usize in_w, usiz
             out_psf_col_major[c * out_h + r] = inv[src_c * in_h + src_r];
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus normxcorr2(ArrayRef<f64> templ_col_major, usize th, usize tw,
-                       ArrayRef<f64> img_col_major, usize ih, usize iw,
-                       MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    if (th == 0 || tw == 0 || ih == 0 || iw == 0) {
-        return ImageStatus::kInvalidArgument;
+Error normxcorr2(MatRef<f64> templ, MatRef<f64> img, MutMatRef<f64> out, Allocator* alloc) {
+    if (templ.empty() || img.empty()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
+    const usize th = templ.rows();
+    const usize tw = templ.cols();
+    const usize ih = img.rows();
+    const usize iw = img.cols();
     const usize out_h = ih + th - 1;
     const usize out_w = iw + tw - 1;
-    if (templ_col_major.size() != th * tw || img_col_major.size() != ih * iw
-        || out_col_major.size() != out_h * out_w) {
-        return ImageStatus::kInvalidArgument;
+    if (out.rows() != out_h || out.cols() != out_w) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
+    const ArrayRef<f64> templ_col_major(templ.data(), templ.size());
+    const ArrayRef<f64> img_col_major(img.data(), img.size());
+    MutArrayRef<f64> out_col_major(out.data(), out.size());
     Allocator* a = alloc ? alloc : default_allocator();
     const usize tn = th * tw;
     const usize in_n = ih * iw;
 
-    // 1. Center template `a = templ - mean(templ)` and compute sumsq(a).
     f64 sum_t = 0.0;
     for (usize i = 0; i < tn; ++i) {
         sum_t += templ_col_major[i];
@@ -492,7 +504,7 @@ ImageStatus normxcorr2(ArrayRef<f64> templ_col_major, usize th, usize tw,
     }
     if (!(sumsq_a > 0.0)) {
         fill(out_col_major.begin(), out_col_major.end(), 0.0);
-        return ImageStatus::kOk;
+        return Error::ok();
     }
 
     // 2. Numerator: full 2D convolution of `img` with `rot180(a_cent)` via 2D RFFT.
@@ -539,8 +551,9 @@ ImageStatus normxcorr2(ArrayRef<f64> templ_col_major, usize th, usize tw,
     }
     Array<f64> sat_b2(a);
     sat_b2.resize(h1 * w1);
-    (void)integral_image_2d(img_col_major, ih, iw, sat_b.as_mut_ref());
-    (void)integral_image_2d(b_sq.as_ref(), ih, iw, sat_b2.as_mut_ref());
+    (void)integral_image_2d(img, MutMatRef<f64>(sat_b.as_mut_ref(), h1, w1));
+    (void)integral_image_2d(MatRef<f64>(b_sq.as_ref(), ih, iw),
+                            MutMatRef<f64>(sat_b2.as_mut_ref(), h1, w1));
 
     auto rect_sum = [&](const Array<f64>& sat, usize r0, usize r1, usize c0,
                         usize c1) noexcept -> f64 {
@@ -583,7 +596,7 @@ ImageStatus normxcorr2(ArrayRef<f64> templ_col_major, usize th, usize tw,
             out_col_major[out_idx] = clamp(v, -1.0, 1.0);
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
 namespace {
@@ -677,39 +690,34 @@ f64 fminbnd_brent(Fn f, f64 ax, f64 bx, f64 tol, i32 maxiter) noexcept {
 
 } // namespace
 
-ImageStatus deconvwnr_2d(ArrayRef<f64> img_col_major, usize height, usize width,
-                         ArrayRef<f64> psf_col_major, usize psf_h, usize psf_w,
-                         ArrayRef<f64> ncorr_col_major, ArrayRef<f64> icorr_col_major,
-                         MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    const usize plane = height * width;
-    if (height == 0 || width == 0 || psf_h == 0 || psf_w == 0 || psf_h > height || psf_w > width) {
-        return ImageStatus::kInvalidArgument;
+Error deconvwnr_2d(MatRef<f64> img, MatRef<f64> psf, ArrayRef<f64> ncorr_col_major,
+                   ArrayRef<f64> icorr_col_major, MutMatRef<f64> out, Allocator* alloc) {
+    if (img.empty() || psf.empty() || psf.rows() > img.rows() || psf.cols() > img.cols() ||
+        out.rows() != img.rows() || out.cols() != img.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (img_col_major.size() != plane || psf_col_major.size() != psf_h * psf_w
-        || out_col_major.size() != plane) {
-        return ImageStatus::kInvalidArgument;
-    }
+    const usize height = img.rows();
+    const usize width = img.cols();
+    const usize plane = img.size();
+    const ArrayRef<f64> img_col_major(img.data(), plane);
+    MutArrayRef<f64> out_col_major(out.data(), plane);
     const bool su_scalar = (ncorr_col_major.size() == 1);
     const bool sx_scalar = (icorr_col_major.size() == 1);
     if ((!su_scalar && ncorr_col_major.size() != plane)
         || (!sx_scalar && icorr_col_major.size() != plane)) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     if (su_scalar && (!is_finite(ncorr_col_major[0]) || ncorr_col_major[0] < 0.0)) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     if (sx_scalar && (!is_finite(icorr_col_major[0]) || icorr_col_major[0] < 0.0)) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
 
     Allocator* a = alloc ? alloc : default_allocator();
     Array<c64> h_otf(a);
     h_otf.resize(plane);
-    const ImageStatus st =
-        psf_to_otf(psf_col_major, psf_h, psf_w, height, width, h_otf.as_mut_ref(), a);
-    if (st != ImageStatus::kOk) {
-        return st;
-    }
+    KEEL_TRY(psf_to_otf(psf, MutMatRef<c64>(h_otf.as_mut_ref(), height, width), a));
 
     Array<c64> cbuf(a);
     cbuf.resize(plane);
@@ -772,20 +780,24 @@ ImageStatus deconvwnr_2d(ArrayRef<f64> img_col_major, usize height, usize width,
     for (usize i = 0; i < plane; ++i) {
         out_col_major[i] = fbuf[i].re;
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus edgetaper_2d(ArrayRef<f64> img_col_major, usize height, usize width,
-                         ArrayRef<f64> psf_col_major, usize psf_h, usize psf_w,
-                         MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    const usize plane = height * width;
+Error edgetaper_2d(MatRef<f64> img, MatRef<f64> psf, MutMatRef<f64> out, Allocator* alloc) {
+    if (img.empty() || psf.empty() || out.rows() != img.rows() || out.cols() != img.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    const usize height = img.rows();
+    const usize width = img.cols();
+    const usize psf_h = psf.rows();
+    const usize psf_w = psf.cols();
+    const usize plane = img.size();
     if (plane < 2 || psf_h * psf_w < 2 || 2 * psf_h > height || 2 * psf_w > width) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (img_col_major.size() != plane || psf_col_major.size() != psf_h * psf_w
-        || out_col_major.size() != plane) {
-        return ImageStatus::kInvalidArgument;
-    }
+    const ArrayRef<f64> img_col_major(img.data(), plane);
+    const ArrayRef<f64> psf_col_major(psf.data(), psf.size());
+    MutArrayRef<f64> out_col_major(out.data(), plane);
 
     Allocator* a = alloc ? alloc : default_allocator();
     f64 img_min = Limits<f64>::infinity();
@@ -856,11 +868,7 @@ ImageStatus edgetaper_2d(ArrayRef<f64> img_col_major, usize height, usize width,
 
     Array<c64> h_otf(a);
     h_otf.resize(plane);
-    const ImageStatus st =
-        psf_to_otf(psf_col_major, psf_h, psf_w, height, width, h_otf.as_mut_ref(), a);
-    if (st != ImageStatus::kOk) {
-        return st;
-    }
+    KEEL_TRY(psf_to_otf(psf, MutMatRef<c64>(h_otf.as_mut_ref(), height, width), a));
 
     Array<c64> cbuf(a);
     cbuf.resize(plane);
@@ -893,32 +901,34 @@ ImageStatus edgetaper_2d(ArrayRef<f64> img_col_major, usize height, usize width,
             out_col_major[idx] = v;
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus deconvreg_2d(ArrayRef<f64> img_col_major, usize height, usize width,
-                         ArrayRef<f64> psf_col_major, usize psf_h, usize psf_w, f64 noise_power,
-                         f64 lambda_lo, f64 lambda_hi, ArrayRef<f64> regop_col_major, usize regop_h,
-                         usize regop_w, MutArrayRef<f64> out_col_major, f64& lambda_out,
-                         Allocator* alloc) {
-    const usize plane = height * width;
+Result<f64> deconvreg_2d(MatRef<f64> img, MatRef<f64> psf, f64 noise_power, f64 lambda_lo,
+                         f64 lambda_hi, MatRef<f64> regop, MutMatRef<f64> out, Allocator* alloc) {
+    if (img.empty() || psf.empty() || out.rows() != img.rows() || out.cols() != img.cols()) {
+        return ErrorCode::InvalidArgument;
+    }
+    const usize height = img.rows();
+    const usize width = img.cols();
+    const usize psf_h = psf.rows();
+    const usize psf_w = psf.cols();
+    const usize plane = img.size();
     if (height < 3 || width < 3 || psf_h * psf_w < 2 || psf_h > height || psf_w > width) {
-        return ImageStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     if (!is_finite(noise_power) || noise_power < 0.0 || !is_finite(lambda_lo)
         || !is_finite(lambda_hi) || lambda_lo < 0.0 || lambda_hi < lambda_lo) {
-        return ImageStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
-    if (img_col_major.size() != plane || psf_col_major.size() != psf_h * psf_w
-        || out_col_major.size() != plane) {
-        return ImageStatus::kInvalidArgument;
+    const bool use_default_regop = regop.empty();
+    if (!use_default_regop && (regop.rows() > height || regop.cols() > width)) {
+        return ErrorCode::InvalidArgument;
     }
-    const bool use_default_regop = (regop_h == 0 && regop_w == 0 && regop_col_major.size() == 0);
-    if (!use_default_regop
-        && (regop_h == 0 || regop_w == 0 || regop_h > height || regop_w > width
-            || regop_col_major.size() != regop_h * regop_w)) {
-        return ImageStatus::kInvalidArgument;
-    }
+
+    const ArrayRef<f64> img_col_major(img.data(), plane);
+    const ArrayRef<f64> psf_col_major(psf.data(), psf.size());
+    MutArrayRef<f64> out_col_major(out.data(), plane);
 
     bool all_zero = true;
     for (usize i = 0; i < psf_col_major.size(); ++i) {
@@ -928,27 +938,22 @@ ImageStatus deconvreg_2d(ArrayRef<f64> img_col_major, usize height, usize width,
         }
     }
     if (all_zero) {
-        return ImageStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
 
     Allocator* a = alloc ? alloc : default_allocator();
     Array<c64> h_otf(a);
     h_otf.resize(plane);
-    ImageStatus st = psf_to_otf(psf_col_major, psf_h, psf_w, height, width, h_otf.as_mut_ref(), a);
-    if (st != ImageStatus::kOk) {
-        return st;
-    }
+    KEEL_TRY(psf_to_otf(psf, MutMatRef<c64>(h_otf.as_mut_ref(), height, width), a));
 
     Array<c64> r_otf(a);
     r_otf.resize(plane);
     if (use_default_regop) {
         constexpr f64 kLaplacian[9] = {0.0, 1.0, 0.0, 1.0, -4.0, 1.0, 0.0, 1.0, 0.0};
-        st = psf_to_otf(ArrayRef<f64>(kLaplacian, 9), 3, 3, height, width, r_otf.as_mut_ref(), a);
+        KEEL_TRY(psf_to_otf(MatRef<f64>(ArrayRef<f64>(kLaplacian, 9), 3, 3),
+                            MutMatRef<c64>(r_otf.as_mut_ref(), height, width), a));
     } else {
-        st = psf_to_otf(regop_col_major, regop_h, regop_w, height, width, r_otf.as_mut_ref(), a);
-    }
-    if (st != ImageStatus::kOk) {
-        return st;
+        KEEL_TRY(psf_to_otf(regop, MutMatRef<c64>(r_otf.as_mut_ref(), height, width), a));
     }
 
     Array<f64> h2(a);
@@ -1000,7 +1005,6 @@ ImageStatus deconvreg_2d(ArrayRef<f64> img_col_major, usize height, usize width,
         };
         lagra = fminbnd_brent(res_offset, lambda_lo, lambda_hi, 1e-4, 500);
     }
-    lambda_out = lagra;
 
     for (usize i = 0; i < plane; ++i) {
         f64 denom = h2[i] + lagra * r2[i];
@@ -1019,7 +1023,7 @@ ImageStatus deconvreg_2d(ArrayRef<f64> img_col_major, usize height, usize width,
     for (usize i = 0; i < plane; ++i) {
         out_col_major[i] = jc[i].re;
     }
-    return ImageStatus::kOk;
+    return lagra;
 }
 
 } // namespace keel::image

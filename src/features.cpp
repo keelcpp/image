@@ -8,8 +8,8 @@ namespace keel::image {
 
 namespace {
 
-void conv3d_replicate(ArrayRef<f64> vol, usize height, usize width, usize depth, const f64 k[27],
-                      MutArrayRef<f64> out) noexcept {
+void conv3d_replicate(const f64* vol, usize height, usize width, usize depth, const f64 k[27],
+                      f64* out) noexcept {
     auto clamp_idx = [](i64 x, usize n) noexcept -> usize {
         if (x < 0) return 0;
         if (x >= as<i64>(n)) return n - 1;
@@ -58,13 +58,12 @@ f64 max_abs(ArrayRef<f64> v) noexcept {
     return mx;
 }
 
-ImageStatus canny_edge_2d(ArrayRef<f64> img, usize height, usize width, f64 high_frac_in,
-                          MutArrayRef<u8> out, Allocator* a) {
+Error canny_edge_2d(MatRef<f64> img, f64 high_frac_in, MutMatRef<u8> out, Allocator* a) {
+    const usize height = img.rows();
+    const usize width = img.cols();
     const usize total = height * width;
-    fill(out.begin(), out.end(), u8{0});
-    if (total == 0) {
-        return ImageStatus::kOk;
-    }
+    u8* out_data = out.data();
+    fill(out_data, out_data + total, u8{0});
 
     const f64 sigma = sqrt(2.0);
     const i32 hw = max(i32{1}, as<i32>(ceil(3.0 * sigma)));
@@ -92,14 +91,15 @@ ImageStatus canny_edge_2d(ArrayRef<f64> img, usize height, usize width, f64 high
     Array<f64> gy(a);
     gy.resize(total);
 
-    (void)imfilter_2d(img, height, width, g.as_ref(), l, 1, PadMode::kReplicate, 0.0, false, false,
-                      tmp.as_mut_ref());
-    (void)imfilter_2d(tmp.as_ref(), height, width, dg.as_ref(), 1, l, PadMode::kReplicate, 0.0,
-                      false, false, gx.as_mut_ref());
-    (void)imfilter_2d(img, height, width, g.as_ref(), 1, l, PadMode::kReplicate, 0.0, false, false,
-                      tmp.as_mut_ref());
-    (void)imfilter_2d(tmp.as_ref(), height, width, dg.as_ref(), l, 1, PadMode::kReplicate, 0.0,
-                      false, false, gy.as_mut_ref());
+    const ImfilterOptions repl_opts{.boundary = PadMode::Replicate};
+    KEEL_TRY(imfilter_2d(img, MatRef<f64>(g.as_ref(), l, 1u), repl_opts,
+                         MutMatRef<f64>(tmp.as_mut_ref(), height, width)));
+    KEEL_TRY(imfilter_2d(MatRef<f64>(tmp.as_ref(), height, width), MatRef<f64>(dg.as_ref(), 1u, l),
+                         repl_opts, MutMatRef<f64>(gx.as_mut_ref(), height, width)));
+    KEEL_TRY(imfilter_2d(img, MatRef<f64>(g.as_ref(), 1u, l), repl_opts,
+                         MutMatRef<f64>(tmp.as_mut_ref(), height, width)));
+    KEEL_TRY(imfilter_2d(MatRef<f64>(tmp.as_ref(), height, width), MatRef<f64>(dg.as_ref(), l, 1u),
+                         repl_opts, MutMatRef<f64>(gy.as_mut_ref(), height, width)));
 
     Array<f64> mag(a);
     mag.resize(total);
@@ -112,7 +112,7 @@ ImageStatus canny_edge_2d(ArrayRef<f64> img, usize height, usize width, f64 high
         }
     }
     if (max_mag <= 0.0) {
-        return ImageStatus::kOk;
+        return Error::ok();
     }
 
     auto at = [&](usize r, usize c) noexcept -> f64 { return mag[c * height + r]; };
@@ -165,7 +165,7 @@ ImageStatus canny_edge_2d(ArrayRef<f64> img, usize height, usize width, f64 high
     stack.reserve(total / 8 + 1);
     for (usize i = 0; i < total; ++i) {
         if (nms[i] >= high_t) {
-            out[i] = 1;
+            out_data[i] = 1;
             stack.push_back(i);
         }
     }
@@ -185,40 +185,41 @@ ImageStatus canny_edge_2d(ArrayRef<f64> img, usize height, usize width, f64 high
                 continue;
             }
             const usize q = as<usize>(nc) * height + as<usize>(nr);
-            if (!out[q] && nms[q] >= low_t) {
-                out[q] = 1;
+            if (!out_data[q] && nms[q] >= low_t) {
+                out_data[q] = 1;
                 stack.push_back(q);
             }
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
 } // namespace
 
-ImageStatus imgradientxy_2d(ArrayRef<f64> img_col_major, usize height, usize width,
-                            GradientMethod method, MutArrayRef<f64> out_gx_col_major,
-                            MutArrayRef<f64> out_gy_col_major) noexcept {
-    const usize total = height * width;
-    if (img_col_major.size() != total || out_gx_col_major.size() != total
-        || out_gy_col_major.size() != total) {
-        return ImageStatus::kInvalidArgument;
+Error imgradientxy_2d(MatRef<f64> img, GradientMethod method, MutMatRef<f64> out_gx,
+                      MutMatRef<f64> out_gy) noexcept {
+    const usize height = img.rows();
+    const usize width = img.cols();
+    if (img.empty() || out_gx.rows() != height || out_gx.cols() != width ||
+        out_gy.rows() != height || out_gy.cols() != width) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (total == 0) {
-        return ImageStatus::kOk;
-    }
+    const f64* img_col_major = img.data();
+    f64* out_gx_col_major = out_gx.data();
+    f64* out_gy_col_major = out_gy.data();
+    const ImfilterOptions repl_opts{.boundary = PadMode::Replicate};
     // Kernels stored column-major for imfilter_2d (correlation, replicate border).
     switch (method) {
-        case GradientMethod::kPrewitt: {
+        case GradientMethod::Prewitt: {
             static constexpr f64 kKx[9] = {-1, -1, -1, 0, 0, 0, 1, 1, 1};
             static constexpr f64 kKy[9] = {-1, 0, 1, -1, 0, 1, -1, 0, 1};
-            (void)imfilter_2d(img_col_major, height, width, ArrayRef<f64>(kKx, 9), 3, 3,
-                              PadMode::kReplicate, 0.0, false, false, out_gx_col_major);
-            (void)imfilter_2d(img_col_major, height, width, ArrayRef<f64>(kKy, 9), 3, 3,
-                              PadMode::kReplicate, 0.0, false, false, out_gy_col_major);
+            KEEL_TRY(imfilter_2d(img, MatRef<f64>(ArrayRef<f64>(kKx, 9), 3u, 3u), repl_opts,
+                                 out_gx));
+            KEEL_TRY(imfilter_2d(img, MatRef<f64>(ArrayRef<f64>(kKy, 9), 3u, 3u), repl_opts,
+                                 out_gy));
             break;
         }
-        case GradientMethod::kCentral: {
+        case GradientMethod::Central: {
             for (usize r = 0; r < height; ++r) {
                 for (usize c = 0; c < width; ++c) {
                     const usize idx = c * height + r;
@@ -231,9 +232,8 @@ ImageStatus imgradientxy_2d(ArrayRef<f64> img_col_major, usize height, usize wid
                         out_gx_col_major[idx] = img_col_major[(width - 1) * height + r] -
                                                 img_col_major[(width - 2) * height + r];
                     } else {
-                        out_gx_col_major[idx] =
-                            0.5 * (img_col_major[(c + 1) * height + r] -
-                                   img_col_major[(c - 1) * height + r]);
+                        out_gx_col_major[idx] = 0.5 * (img_col_major[(c + 1) * height + r] -
+                                                       img_col_major[(c - 1) * height + r]);
                     }
                 }
             }
@@ -250,48 +250,53 @@ ImageStatus imgradientxy_2d(ArrayRef<f64> img_col_major, usize height, usize wid
                         out_gy_col_major[idx] = img_col_major[col_off + (height - 1)] -
                                                 img_col_major[col_off + (height - 2)];
                     } else {
-                        out_gy_col_major[idx] =
-                            0.5 * (img_col_major[col_off + (r + 1)] -
-                                   img_col_major[col_off + (r - 1)]);
+                        out_gy_col_major[idx] = 0.5 * (img_col_major[col_off + (r + 1)] -
+                                                       img_col_major[col_off + (r - 1)]);
                     }
                 }
             }
             break;
         }
-        case GradientMethod::kIntermediate: {
+        case GradientMethod::Intermediate: {
             static constexpr f64 kK[2] = {-1.0, 1.0};
-            (void)imfilter_2d(img_col_major, height, width, ArrayRef<f64>(kK, 2), 1, 2,
-                              PadMode::kReplicate, 0.0, false, false, out_gx_col_major);
-            (void)imfilter_2d(img_col_major, height, width, ArrayRef<f64>(kK, 2), 2, 1,
-                              PadMode::kReplicate, 0.0, false, false, out_gy_col_major);
+            KEEL_TRY(imfilter_2d(img, MatRef<f64>(ArrayRef<f64>(kK, 2), 1u, 2u), repl_opts,
+                                 out_gx));
+            KEEL_TRY(imfilter_2d(img, MatRef<f64>(ArrayRef<f64>(kK, 2), 2u, 1u), repl_opts,
+                                 out_gy));
             break;
         }
-        case GradientMethod::kSobel:
+        case GradientMethod::Sobel:
         default: {
             static constexpr f64 kKx[9] = {-1, -2, -1, 0, 0, 0, 1, 2, 1};
             static constexpr f64 kKy[9] = {-1, 0, 1, -2, 0, 2, -1, 0, 1};
-            (void)imfilter_2d(img_col_major, height, width, ArrayRef<f64>(kKx, 9), 3, 3,
-                              PadMode::kReplicate, 0.0, false, false, out_gx_col_major);
-            (void)imfilter_2d(img_col_major, height, width, ArrayRef<f64>(kKy, 9), 3, 3,
-                              PadMode::kReplicate, 0.0, false, false, out_gy_col_major);
+            KEEL_TRY(imfilter_2d(img, MatRef<f64>(ArrayRef<f64>(kKx, 9), 3u, 3u), repl_opts,
+                                 out_gx));
+            KEEL_TRY(imfilter_2d(img, MatRef<f64>(ArrayRef<f64>(kKy, 9), 3u, 3u), repl_opts,
+                                 out_gy));
             break;
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus imgradientxyz_3d(ArrayRef<f64> vol_col_major, usize height, usize width, usize depth,
-                             GradientMethod method, MutArrayRef<f64> out_gx,
-                             MutArrayRef<f64> out_gy, MutArrayRef<f64> out_gz) noexcept {
+Error imgradientxyz_3d(VolRef<f64> vol, GradientMethod method, MutVolRef<f64> out_gx,
+                       MutVolRef<f64> out_gy, MutVolRef<f64> out_gz) noexcept {
+    const usize height = vol.extent(0);
+    const usize width = vol.extent(1);
+    const usize depth = vol.extent(2);
     const usize total = height * width * depth;
-    if (vol_col_major.size() != total || out_gx.size() != total || out_gy.size() != total
-        || out_gz.size() != total) {
-        return ImageStatus::kInvalidArgument;
+    if (vol.empty() || out_gx.extent(0) != height || out_gx.extent(1) != width ||
+        out_gx.extent(2) != depth || out_gy.extent(0) != height || out_gy.extent(1) != width ||
+        out_gy.extent(2) != depth || out_gz.extent(0) != height || out_gz.extent(1) != width ||
+        out_gz.extent(2) != depth) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (total == 0) {
-        return ImageStatus::kOk;
-    }
-    if (method == GradientMethod::kSobel) {
+    const f64* vol_col_major = vol.data();
+    f64* gx_data = out_gx.data();
+    f64* gy_data = out_gy.data();
+    f64* gz_data = out_gz.data();
+
+    if (method == GradientMethod::Sobel) {
         static constexpr f64 kHx[3][3][3] = {
             {{-1, 0, 1}, {-3, 0, 3}, {-1, 0, 1}},
             {{-3, 0, 3}, {-6, 0, 6}, {-3, 0, 3}},
@@ -313,12 +318,12 @@ ImageStatus imgradientxyz_3d(ArrayRef<f64> vol_col_major, usize height, usize wi
         build_3x3x3_kernel(kHx, kx);
         build_3x3x3_kernel(kHy, ky);
         build_3x3x3_kernel(kHz, kz);
-        conv3d_replicate(vol_col_major, height, width, depth, kx, out_gx);
-        conv3d_replicate(vol_col_major, height, width, depth, ky, out_gy);
-        conv3d_replicate(vol_col_major, height, width, depth, kz, out_gz);
-        return ImageStatus::kOk;
+        conv3d_replicate(vol_col_major, height, width, depth, kx, gx_data);
+        conv3d_replicate(vol_col_major, height, width, depth, ky, gy_data);
+        conv3d_replicate(vol_col_major, height, width, depth, kz, gz_data);
+        return Error::ok();
     }
-    if (method == GradientMethod::kPrewitt) {
+    if (method == GradientMethod::Prewitt) {
         static constexpr f64 kHx[3][3][3] = {
             {{-1, 0, 1}, {-1, 0, 1}, {-1, 0, 1}},
             {{-1, 0, 1}, {-1, 0, 1}, {-1, 0, 1}},
@@ -340,34 +345,36 @@ ImageStatus imgradientxyz_3d(ArrayRef<f64> vol_col_major, usize height, usize wi
         build_3x3x3_kernel(kHx, kx);
         build_3x3x3_kernel(kHy, ky);
         build_3x3x3_kernel(kHz, kz);
-        conv3d_replicate(vol_col_major, height, width, depth, kx, out_gx);
-        conv3d_replicate(vol_col_major, height, width, depth, ky, out_gy);
-        conv3d_replicate(vol_col_major, height, width, depth, kz, out_gz);
-        return ImageStatus::kOk;
+        conv3d_replicate(vol_col_major, height, width, depth, kx, gx_data);
+        conv3d_replicate(vol_col_major, height, width, depth, ky, gy_data);
+        conv3d_replicate(vol_col_major, height, width, depth, kz, gz_data);
+        return Error::ok();
     }
 
     const usize plane = height * width;
     auto idx = [&](usize r, usize c, usize p) noexcept -> usize {
         return r + height * c + plane * p;
     };
-    fill(out_gx.begin(), out_gx.end(), 0.0);
-    fill(out_gy.begin(), out_gy.end(), 0.0);
-    fill(out_gz.begin(), out_gz.end(), 0.0);
+    fill(gx_data, gx_data + total, 0.0);
+    fill(gy_data, gy_data + total, 0.0);
+    fill(gz_data, gz_data + total, 0.0);
 
-    if (method == GradientMethod::kCentral) {
+    if (method == GradientMethod::Central) {
         for (usize p = 0; p < depth; ++p) {
             for (usize r = 0; r < height; ++r) {
                 for (usize c = 0; c < width; ++c) {
                     if (width == 1) {
-                        out_gx[idx(r, c, p)] = 0.0;
+                        gx_data[idx(r, c, p)] = 0.0;
                     } else if (c == 0) {
-                        out_gx[idx(r, c, p)] = vol_col_major[idx(r, 1, p)] - vol_col_major[idx(r, 0, p)];
+                        gx_data[idx(r, c, p)] =
+                            vol_col_major[idx(r, 1, p)] - vol_col_major[idx(r, 0, p)];
                     } else if (c == width - 1) {
-                        out_gx[idx(r, c, p)] =
-                            vol_col_major[idx(r, width - 1, p)] - vol_col_major[idx(r, width - 2, p)];
+                        gx_data[idx(r, c, p)] = vol_col_major[idx(r, width - 1, p)] -
+                                                vol_col_major[idx(r, width - 2, p)];
                     } else {
-                        out_gx[idx(r, c, p)] =
-                            0.5 * (vol_col_major[idx(r, c + 1, p)] - vol_col_major[idx(r, c - 1, p)]);
+                        gx_data[idx(r, c, p)] =
+                            0.5 *
+                            (vol_col_major[idx(r, c + 1, p)] - vol_col_major[idx(r, c - 1, p)]);
                     }
                 }
             }
@@ -376,15 +383,17 @@ ImageStatus imgradientxyz_3d(ArrayRef<f64> vol_col_major, usize height, usize wi
             for (usize c = 0; c < width; ++c) {
                 for (usize r = 0; r < height; ++r) {
                     if (height == 1) {
-                        out_gy[idx(r, c, p)] = 0.0;
+                        gy_data[idx(r, c, p)] = 0.0;
                     } else if (r == 0) {
-                        out_gy[idx(r, c, p)] = vol_col_major[idx(1, c, p)] - vol_col_major[idx(0, c, p)];
+                        gy_data[idx(r, c, p)] =
+                            vol_col_major[idx(1, c, p)] - vol_col_major[idx(0, c, p)];
                     } else if (r == height - 1) {
-                        out_gy[idx(r, c, p)] =
-                            vol_col_major[idx(height - 1, c, p)] - vol_col_major[idx(height - 2, c, p)];
+                        gy_data[idx(r, c, p)] = vol_col_major[idx(height - 1, c, p)] -
+                                                vol_col_major[idx(height - 2, c, p)];
                     } else {
-                        out_gy[idx(r, c, p)] =
-                            0.5 * (vol_col_major[idx(r + 1, c, p)] - vol_col_major[idx(r - 1, c, p)]);
+                        gy_data[idx(r, c, p)] =
+                            0.5 *
+                            (vol_col_major[idx(r + 1, c, p)] - vol_col_major[idx(r - 1, c, p)]);
                     }
                 }
             }
@@ -393,70 +402,71 @@ ImageStatus imgradientxyz_3d(ArrayRef<f64> vol_col_major, usize height, usize wi
             for (usize r = 0; r < height; ++r) {
                 for (usize p = 0; p < depth; ++p) {
                     if (depth == 1) {
-                        out_gz[idx(r, c, p)] = 0.0;
+                        gz_data[idx(r, c, p)] = 0.0;
                     } else if (p == 0) {
-                        out_gz[idx(r, c, p)] = vol_col_major[idx(r, c, 1)] - vol_col_major[idx(r, c, 0)];
+                        gz_data[idx(r, c, p)] =
+                            vol_col_major[idx(r, c, 1)] - vol_col_major[idx(r, c, 0)];
                     } else if (p == depth - 1) {
-                        out_gz[idx(r, c, p)] =
-                            vol_col_major[idx(r, c, depth - 1)] - vol_col_major[idx(r, c, depth - 2)];
+                        gz_data[idx(r, c, p)] = vol_col_major[idx(r, c, depth - 1)] -
+                                                vol_col_major[idx(r, c, depth - 2)];
                     } else {
-                        out_gz[idx(r, c, p)] =
-                            0.5 * (vol_col_major[idx(r, c, p + 1)] - vol_col_major[idx(r, c, p - 1)]);
+                        gz_data[idx(r, c, p)] =
+                            0.5 *
+                            (vol_col_major[idx(r, c, p + 1)] - vol_col_major[idx(r, c, p - 1)]);
                     }
                 }
             }
         }
-        return ImageStatus::kOk;
+        return Error::ok();
     }
 
     // Intermediate: forward diff with trailing slice zero.
     for (usize p = 0; p < depth; ++p) {
         for (usize r = 0; r < height; ++r) {
             for (usize c = 0; c + 1 < width; ++c) {
-                out_gx[idx(r, c, p)] = vol_col_major[idx(r, c + 1, p)] - vol_col_major[idx(r, c, p)];
+                gx_data[idx(r, c, p)] =
+                    vol_col_major[idx(r, c + 1, p)] - vol_col_major[idx(r, c, p)];
             }
         }
     }
     for (usize p = 0; p < depth; ++p) {
         for (usize c = 0; c < width; ++c) {
             for (usize r = 0; r + 1 < height; ++r) {
-                out_gy[idx(r, c, p)] = vol_col_major[idx(r + 1, c, p)] - vol_col_major[idx(r, c, p)];
+                gy_data[idx(r, c, p)] =
+                    vol_col_major[idx(r + 1, c, p)] - vol_col_major[idx(r, c, p)];
             }
         }
     }
     for (usize c = 0; c < width; ++c) {
         for (usize r = 0; r < height; ++r) {
             for (usize p = 0; p + 1 < depth; ++p) {
-                out_gz[idx(r, c, p)] = vol_col_major[idx(r, c, p + 1)] - vol_col_major[idx(r, c, p)];
+                gz_data[idx(r, c, p)] =
+                    vol_col_major[idx(r, c, p + 1)] - vol_col_major[idx(r, c, p)];
             }
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus edge_2d(ArrayRef<f64> img_col_major, usize height, usize width, EdgeMethod method,
-                    f64 thresh, MutArrayRef<u8> out_col_major, Allocator* alloc) {
+Error edge_2d(MatRef<f64> img, EdgeMethod method, f64 thresh, MutMatRef<u8> out, Allocator* alloc) {
+    const usize height = img.rows();
+    const usize width = img.cols();
     const usize total = height * width;
-    if (img_col_major.size() != total || out_col_major.size() != total) {
-        return ImageStatus::kInvalidArgument;
-    }
-    if (total == 0) {
-        return ImageStatus::kOk;
+    if (img.empty() || out.rows() != height || out.cols() != width) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     Allocator* a = alloc ? alloc : default_allocator();
-    if (method == EdgeMethod::kCanny) {
-        return canny_edge_2d(img_col_major, height, width, thresh, out_col_major, a);
+    if (method == EdgeMethod::Canny) {
+        return canny_edge_2d(img, thresh, out, a);
     }
-    if (method == EdgeMethod::kLog || method == EdgeMethod::kZeroCross) {
-        Kernel2D klog;
-        const ImageStatus st = fspecial_log(5, 5, 0.5, klog, a);
-        if (st != ImageStatus::kOk) {
-            return st;
-        }
+    const ImfilterOptions repl_opts{.boundary = PadMode::Replicate};
+    u8* out_col_major = out.data();
+    if (method == EdgeMethod::Log || method == EdgeMethod::ZeroCross) {
+        KEEL_TRY_ASSIGN(const Kernel2D klog, fspecial_log(5, 5, 0.5, a));
         Array<f64> y(a);
         y.resize(total);
-        (void)imfilter_2d(img_col_major, height, width, klog.data_col_major.as_ref(), klog.rows,
-                          klog.cols, PadMode::kReplicate, 0.0, false, false, y.as_mut_ref());
+        KEEL_TRY(imfilter_2d(img, klog.view(), repl_opts,
+                             MutMatRef<f64>(y.as_mut_ref(), height, width)));
         const f64 th = is_nan(thresh) ? (0.05 * max_abs(y.as_ref())) : thresh;
         const i32 h = as<i32>(height);
         const i32 w = as<i32>(width);
@@ -483,7 +493,7 @@ ImageStatus edge_2d(ArrayRef<f64> img_col_major, usize height, usize width, Edge
                 out_col_major[as<usize>(c) * height + as<usize>(r)] = zc ? u8{1} : u8{0};
             }
         }
-        return ImageStatus::kOk;
+        return Error::ok();
     }
 
     Array<f64> gx(a);
@@ -491,18 +501,19 @@ ImageStatus edge_2d(ArrayRef<f64> img_col_major, usize height, usize width, Edge
     Array<f64> gy(a);
     gy.resize(total);
     f64 auto_frac = 0.4;
-    if (method == EdgeMethod::kRoberts) {
+    if (method == EdgeMethod::Roberts) {
         static constexpr f64 kRx[4] = {1.0, 0.0, 0.0, -1.0};
         static constexpr f64 kRy[4] = {0.0, -1.0, 1.0, 0.0};
-        (void)imfilter_2d(img_col_major, height, width, ArrayRef<f64>(kRx, 4), 2, 2,
-                          PadMode::kReplicate, 0.0, false, false, gx.as_mut_ref());
-        (void)imfilter_2d(img_col_major, height, width, ArrayRef<f64>(kRy, 4), 2, 2,
-                          PadMode::kReplicate, 0.0, false, false, gy.as_mut_ref());
+        KEEL_TRY(imfilter_2d(img, MatRef<f64>(ArrayRef<f64>(kRx, 4), 2u, 2u), repl_opts,
+                             MutMatRef<f64>(gx.as_mut_ref(), height, width)));
+        KEEL_TRY(imfilter_2d(img, MatRef<f64>(ArrayRef<f64>(kRy, 4), 2u, 2u), repl_opts,
+                             MutMatRef<f64>(gy.as_mut_ref(), height, width)));
         auto_frac = 0.5;
     } else {
-        const GradientMethod gm = (method == EdgeMethod::kPrewitt) ? GradientMethod::kPrewitt
-                                                                   : GradientMethod::kSobel;
-        (void)imgradientxy_2d(img_col_major, height, width, gm, gx.as_mut_ref(), gy.as_mut_ref());
+        const GradientMethod gm =
+            (method == EdgeMethod::Prewitt) ? GradientMethod::Prewitt : GradientMethod::Sobel;
+        KEEL_TRY(imgradientxy_2d(img, gm, MutMatRef<f64>(gx.as_mut_ref(), height, width),
+                                 MutMatRef<f64>(gy.as_mut_ref(), height, width)));
     }
 
     Array<f64> gmag(a);
@@ -514,20 +525,20 @@ ImageStatus edge_2d(ArrayRef<f64> img_col_major, usize height, usize width, Edge
     for (usize i = 0; i < total; ++i) {
         out_col_major[i] = (gmag[i] > th) ? u8{1} : u8{0};
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus cornermetric_2d(ArrayRef<f64> unit_col_major, usize height, usize width,
-                            CornerMethod method, f64 sensitivity_factor, ArrayRef<f64> filter_coef,
-                            MutArrayRef<f64> out_col_major, Allocator* alloc) {
+Error cornermetric_2d(MatRef<f64> unit_img, CornerMethod method, f64 sensitivity_factor,
+                      ArrayRef<f64> filter_coef, MutMatRef<f64> out, Allocator* alloc) {
+    const usize height = unit_img.rows();
+    const usize width = unit_img.cols();
     const usize total = height * width;
-    if (height < 3 || width < 3 || unit_col_major.size() != total
-        || out_col_major.size() != total) {
-        return ImageStatus::kInvalidArgument;
+    if (height < 3 || width < 3 || out.rows() != height || out.cols() != width) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (method == CornerMethod::kHarris
-        && (!(sensitivity_factor > 0.0) || !(sensitivity_factor < 0.25))) {
-        return ImageStatus::kInvalidArgument;
+    if (method == CornerMethod::Harris &&
+        (!(sensitivity_factor > 0.0) || !(sensitivity_factor < 0.25))) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
 
     static constexpr f64 kDefaultCoef[5] = {0.12007838422146333, 0.23388075753362165,
@@ -537,7 +548,7 @@ ImageStatus cornermetric_2d(ArrayRef<f64> unit_col_major, usize height, usize wi
         (filter_coef.size() == 0) ? ArrayRef<f64>(kDefaultCoef, 5) : filter_coef;
     const usize lc = fc.size();
     if (lc < 3 || (lc % 2) == 0) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     const usize half_lc = lc / 2;
     const usize removed = half_lc - 1;
@@ -548,10 +559,11 @@ ImageStatus cornermetric_2d(ArrayRef<f64> unit_col_major, usize height, usize wi
     Array<f64> dy(a);
     dy.resize(total);
     static constexpr f64 kDiff[3] = {-1.0, 0.0, 1.0};
-    (void)imfilter_2d(unit_col_major, height, width, ArrayRef<f64>(kDiff, 3), 1, 3,
-                      PadMode::kReplicate, 0.0, false, true, dx.as_mut_ref());
-    (void)imfilter_2d(unit_col_major, height, width, ArrayRef<f64>(kDiff, 3), 3, 1,
-                      PadMode::kReplicate, 0.0, false, true, dy.as_mut_ref());
+    const ImfilterOptions conv_opts{.boundary = PadMode::Replicate, .flip_kernel = true};
+    KEEL_TRY(imfilter_2d(unit_img, MatRef<f64>(ArrayRef<f64>(kDiff, 3), 1u, 3u), conv_opts,
+                         MutMatRef<f64>(dx.as_mut_ref(), height, width)));
+    KEEL_TRY(imfilter_2d(unit_img, MatRef<f64>(ArrayRef<f64>(kDiff, 3), 3u, 1u), conv_opts,
+                         MutMatRef<f64>(dy.as_mut_ref(), height, width)));
 
     const usize ht = height - 2;
     const usize wt = width - 2;
@@ -589,17 +601,18 @@ ImageStatus cornermetric_2d(ArrayRef<f64> unit_col_major, usize height, usize wi
     Array<f64> filt(a);
     filt.resize(hp * wp);
 
-    auto smooth_and_crop = [&](ArrayRef<f64> src, MutArrayRef<f64> dst_hw) {
+    auto smooth_and_crop = [&](ArrayRef<f64> src, MutArrayRef<f64> dst_hw) -> Error {
         const i32 ph = as<i32>(half_lc);
-        (void)padarray_f64(src, ht, wt, 1, ph, ph, ph, ph, 0, 0, PadMode::kReplicate, 0.0,
-                           padded.as_mut_ref());
-        (void)imfilter_2d(padded.as_ref(), hp, wp, wk.as_ref(), lc, lc, PadMode::kReplicate, 0.0,
-                          false, true, filt.as_mut_ref());
+        KEEL_TRY(padarray(MatRef<f64>(src, ht, wt), ph, ph, ph, ph, PadMode::Replicate, 0.0,
+                          MutMatRef<f64>(padded.as_mut_ref(), hp, wp)));
+        KEEL_TRY(imfilter_2d(MatRef<f64>(padded.as_ref(), hp, wp), MatRef<f64>(wk.as_ref(), lc, lc),
+                             conv_opts, MutMatRef<f64>(filt.as_mut_ref(), hp, wp)));
         for (usize c = 0; c < width; ++c) {
             for (usize r = 0; r < height; ++r) {
                 dst_hw[c * height + r] = filt[(c + removed) * hp + (r + removed)];
             }
         }
+        return Error::ok();
     };
 
     Array<f64> af(a);
@@ -608,11 +621,12 @@ ImageStatus cornermetric_2d(ArrayRef<f64> unit_col_major, usize height, usize wi
     bf.resize(total);
     Array<f64> cf(a);
     cf.resize(total);
-    smooth_and_crop(amat.as_ref(), af.as_mut_ref());
-    smooth_and_crop(bmat.as_ref(), bf.as_mut_ref());
-    smooth_and_crop(cmat.as_ref(), cf.as_mut_ref());
+    KEEL_TRY(smooth_and_crop(amat.as_ref(), af.as_mut_ref()));
+    KEEL_TRY(smooth_and_crop(bmat.as_ref(), bf.as_mut_ref()));
+    KEEL_TRY(smooth_and_crop(cmat.as_ref(), cf.as_mut_ref()));
 
-    if (method == CornerMethod::kHarris) {
+    f64* out_col_major = out.data();
+    if (method == CornerMethod::Harris) {
         for (usize i = 0; i < total; ++i) {
             const f64 s = af[i] + bf[i];
             out_col_major[i] = af[i] * bf[i] - cf[i] * cf[i] - sensitivity_factor * s * s;
@@ -624,20 +638,21 @@ ImageStatus cornermetric_2d(ArrayRef<f64> unit_col_major, usize height, usize wi
             out_col_major[i] = (s - sqrt(d * d + 4.0 * cf[i] * cf[i])) * 0.5;
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus corner_peaks_2d(ArrayRef<f64> metric_col_major, usize height, usize width, i32 max_n,
-                            f64 quality_level, Array<BoundaryPoint>& out_peaks, Allocator* alloc) {
+Result<Array<BoundaryPoint>> corner_peaks_2d(MatRef<f64> metric, i32 max_n, f64 quality_level,
+                                             Allocator* alloc) {
+    const usize height = metric.rows();
+    const usize width = metric.cols();
     const usize total = height * width;
-    if (metric_col_major.size() != total || !is_finite(quality_level) ||
+    if (metric.empty() || !is_finite(quality_level) ||
         !(quality_level >= 0.0 && quality_level <= 1.0)) {
-        return ImageStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
-    out_peaks.clear();
-    if (total == 0) {
-        return ImageStatus::kOk;
-    }
+    Allocator* a = alloc ? alloc : default_allocator();
+    Array<BoundaryPoint> out_peaks(a);
+    const f64* metric_col_major = metric.data();
     f64 mx = -Limits<f64>::infinity();
     for (usize i = 0; i < total; ++i) {
         const f64 v = metric_col_major[i];
@@ -646,10 +661,9 @@ ImageStatus corner_peaks_2d(ArrayRef<f64> metric_col_major, usize height, usize 
         }
     }
     if (!(mx > 0.0) || !is_finite(mx)) {
-        return ImageStatus::kOk;
+        return out_peaks;
     }
     const f64 thr = quality_level * mx;
-    Allocator* a = alloc ? alloc : default_allocator();
     auto at = [&](usize r, usize c) noexcept -> f64 { return metric_col_major[c * height + r]; };
 
     Array<u8> is_max(a);
@@ -732,8 +746,8 @@ ImageStatus corner_peaks_2d(ArrayRef<f64> metric_col_major, usize height, usize 
                 }
             }
         }
-        peaks.push_back(Peak{sum_r / as<f64>(cnt), sum_c / as<f64>(cnt),
-                             round_i64(best / quantum)});
+        peaks.push_back(
+            Peak{sum_r / as<f64>(cnt), sum_c / as<f64>(cnt), round_i64(best / quantum)});
     }
 
     stable_sort(peaks.begin(), peaks.end(),
@@ -746,40 +760,39 @@ ImageStatus corner_peaks_2d(ArrayRef<f64> metric_col_major, usize height, usize 
     for (usize i = 0; i < k_out; ++i) {
         out_peaks.push_back(BoundaryPoint{round_i64(peaks[i].row), round_i64(peaks[i].col)});
     }
-    return ImageStatus::kOk;
+    return out_peaks;
 }
 
-ImageStatus hough_2d(ArrayRef<u8> bw_col_major, usize height, usize width, f64 rho_res,
-                     ArrayRef<f64> theta_deg, Array<f64>& out_h_col_major, Array<f64>& out_rho,
-                     Allocator* alloc) {
-    if (bw_col_major.size() != height * width || !(rho_res > 0.0) || !is_finite(rho_res)
-        || theta_deg.size() == 0) {
-        return ImageStatus::kInvalidArgument;
+Result<HoughResult> hough_2d(MatRef<u8> bw, f64 rho_res, ArrayRef<f64> theta_deg,
+                             Allocator* alloc) {
+    const usize height = bw.rows();
+    const usize width = bw.cols();
+    if (bw.empty() || !(rho_res > 0.0) || !is_finite(rho_res) || theta_deg.size() == 0) {
+        return ErrorCode::InvalidArgument;
     }
     const usize ntheta = theta_deg.size();
     for (usize k = 0; k < ntheta; ++k) {
         if (!is_finite(theta_deg[k])) {
-            return ImageStatus::kInvalidArgument;
+            return ErrorCode::InvalidArgument;
         }
     }
-    const f64 d_diag = (height > 0 && width > 0)
-                           ? sqrt(as<f64>(height - 1) * as<f64>(height - 1)
-                                  + as<f64>(width - 1) * as<f64>(width - 1))
-                           : 0.0;
+    const f64 d_diag = sqrt(as<f64>(height - 1) * as<f64>(height - 1) +
+                            as<f64>(width - 1) * as<f64>(width - 1));
     const usize q = (d_diag == 0.0) ? 0 : as<usize>(ceil(d_diag / rho_res));
     const usize nrho = 2 * q + 1;
 
-    out_rho.resize(nrho);
+    Allocator* a = alloc ? alloc : default_allocator();
+    HoughResult res{nrho, ntheta, Array<f64>(a), Array<f64>(a)};
+    res.rho.resize(nrho);
     if (nrho == 1) {
-        out_rho[0] = 0.0;
+        res.rho[0] = 0.0;
     } else {
         const f64 lo = -as<f64>(q) * rho_res;
         for (usize i = 0; i < nrho; ++i) {
-            out_rho[i] = lo + rho_res * as<f64>(i);
+            res.rho[i] = lo + rho_res * as<f64>(i);
         }
     }
 
-    Allocator* a = alloc ? alloc : default_allocator();
     constexpr f64 kDeg2Rad = kPi / 180.0;
     Array<f64> cos_t(a);
     cos_t.resize(ntheta);
@@ -790,7 +803,8 @@ ImageStatus hough_2d(ArrayRef<u8> bw_col_major, usize height, usize width, f64 r
         sin_t[k] = sin(theta_deg[k] * kDeg2Rad);
     }
 
-    out_h_col_major.assign(nrho * ntheta, 0.0);
+    const u8* bw_col_major = bw.data();
+    res.accumulator.assign(nrho * ntheta, 0.0);
     for (usize c = 0; c < width; ++c) {
         for (usize r = 0; r < height; ++r) {
             if (!bw_col_major[c * height + r]) {
@@ -804,24 +818,26 @@ ImageStatus hough_2d(ArrayRef<u8> bw_col_major, usize height, usize width, f64 r
                 if (bin < 0 || as<usize>(bin) >= nrho) {
                     continue;
                 }
-                out_h_col_major[tk * nrho + as<usize>(bin)] += 1.0;
+                res.accumulator[tk * nrho + as<usize>(bin)] += 1.0;
             }
         }
     }
-    return ImageStatus::kOk;
+    return res;
 }
 
-ImageStatus houghpeaks_2d(ArrayRef<f64> h_col_major, usize nrho, usize ntheta, usize num_peaks,
-                          f64 threshold, usize nhood_rho, usize nhood_theta,
-                          ArrayRef<f64> theta_deg, Array<BoundaryPoint>& out_peaks,
-                          Allocator* alloc) {
+Result<Array<BoundaryPoint>> houghpeaks_2d(MatRef<f64> h_acc, usize num_peaks, f64 threshold,
+                                           usize nhood_rho, usize nhood_theta,
+                                           ArrayRef<f64> theta_deg, Allocator* alloc) {
+    const usize nrho = h_acc.rows();
+    const usize ntheta = h_acc.cols();
     const usize total = nrho * ntheta;
-    if (h_col_major.size() != total) {
-        return ImageStatus::kInvalidArgument;
+    if (h_acc.empty()) {
+        return ErrorCode::InvalidArgument;
     }
-    out_peaks.clear();
-    if (total == 0 || num_peaks == 0) {
-        return ImageStatus::kOk;
+    Allocator* a = alloc ? alloc : default_allocator();
+    Array<BoundaryPoint> out_peaks(a);
+    if (num_peaks == 0) {
+        return out_peaks;
     }
     auto next_odd = [](usize v) noexcept -> usize {
         if (v < 1) v = 1;
@@ -833,6 +849,7 @@ ImageStatus houghpeaks_2d(ArrayRef<f64> h_col_major, usize nrho, usize ntheta, u
     if ((nhood_rho % 2) == 0) ++nhood_rho;
     if ((nhood_theta % 2) == 0) ++nhood_theta;
 
+    const f64* h_col_major = h_acc.data();
     f64 mx_h = -Limits<f64>::infinity();
     for (usize i = 0; i < total; ++i) {
         if (is_finite(h_col_major[i]) && h_col_major[i] > mx_h) {
@@ -840,7 +857,7 @@ ImageStatus houghpeaks_2d(ArrayRef<f64> h_col_major, usize nrho, usize ntheta, u
         }
     }
     if (!is_finite(mx_h)) {
-        return ImageStatus::kOk;
+        return out_peaks;
     }
     if (is_nan(threshold) || threshold < 0.0) {
         threshold = 0.5 * mx_h;
@@ -860,10 +877,9 @@ ImageStatus houghpeaks_2d(ArrayRef<f64> h_col_major, usize nrho, usize ntheta, u
         is_antisym = abs(-90.0 + as<f64>(nhood_theta)) <= 89.0;
     }
 
-    Allocator* a = alloc ? alloc : default_allocator();
     Array<f64> hwork(a);
     hwork.resize(total);
-    copy_n(hwork.data(), h_col_major.data(), total);
+    copy_n(hwork.data(), h_col_major, total);
 
     const i64 half_r = as<i64>(nhood_rho / 2);
     const i64 half_t = as<i64>(nhood_theta / 2);
@@ -904,8 +920,8 @@ ImageStatus houghpeaks_2d(ArrayRef<f64> h_col_major, usize nrho, usize ntheta, u
                             q_wrap -= as<i64>(ntheta);
                         }
                         p_wrap = as<i64>(nrho) - 1 - pp;
-                        if (p_wrap < 0 || p_wrap >= as<i64>(nrho) || q_wrap < 0
-                            || q_wrap >= as<i64>(ntheta)) {
+                        if (p_wrap < 0 || p_wrap >= as<i64>(nrho) || q_wrap < 0 ||
+                            q_wrap >= as<i64>(ntheta)) {
                             continue;
                         }
                     } else {
@@ -916,20 +932,27 @@ ImageStatus houghpeaks_2d(ArrayRef<f64> h_col_major, usize nrho, usize ntheta, u
             }
         }
     }
-    return ImageStatus::kOk;
+    return out_peaks;
 }
 
-ImageStatus houghlines_2d(ArrayRef<u8> bw_col_major, usize height, usize width,
-                          ArrayRef<f64> theta_deg, ArrayRef<f64> rho,
-                          ArrayRef<BoundaryPoint> peaks_0based, f64 fill_gap, f64 min_length,
-                          Array<HoughLine>& out_lines, Allocator* alloc) {
-    if (bw_col_major.size() != height * width || rho.size() < 2 || theta_deg.size() == 0
-        || !(fill_gap > 0.0) || !is_finite(fill_gap) || !(min_length > 0.0)
-        || !is_finite(min_length)) {
-        return ImageStatus::kInvalidArgument;
+Result<Array<HoughLine>> houghlines_2d(MatRef<u8> bw, ArrayRef<f64> theta_deg, ArrayRef<f64> rho,
+                                       ArrayRef<BoundaryPoint> peaks_0based, f64 fill_gap,
+                                       f64 min_length, Allocator* alloc) {
+    const usize height = bw.rows();
+    const usize width = bw.cols();
+    if (bw.empty() || rho.size() < 2 || theta_deg.size() == 0 || !(fill_gap > 0.0) ||
+        !is_finite(fill_gap) || !(min_length > 0.0) || !is_finite(min_length)) {
+        return ErrorCode::InvalidArgument;
     }
-    out_lines.clear();
+    const f64 rho_first = rho[0];
+    const f64 rho_last = rho[rho.size() - 1];
+    if (!is_finite(rho_first) || !is_finite(rho_last) || rho_last == rho_first) {
+        return ErrorCode::InvalidArgument;
+    }
+
     Allocator* a = alloc ? alloc : default_allocator();
+    Array<HoughLine> out_lines(a);
+    const u8* bw_col_major = bw.data();
 
     Array<f64> px(a);
     Array<f64> py(a);
@@ -945,15 +968,10 @@ ImageStatus houghlines_2d(ArrayRef<u8> bw_col_major, usize height, usize width,
     }
     const usize np = px.size();
     if (np == 0) {
-        return ImageStatus::kOk;
+        return out_lines;
     }
 
     constexpr f64 kDeg2Rad = kPi / 180.0;
-    const f64 rho_first = rho[0];
-    const f64 rho_last = rho[rho.size() - 1];
-    if (!is_finite(rho_first) || !is_finite(rho_last) || rho_last == rho_first) {
-        return ImageStatus::kInvalidArgument;
-    }
     const f64 slope = as<f64>(rho.size() - 1) / (rho_last - rho_first);
     const f64 fillgap_sq = fill_gap * fill_gap;
     const f64 minlen_sq = min_length * min_length;
@@ -969,8 +987,8 @@ ImageStatus houghlines_2d(ArrayRef<u8> bw_col_major, usize height, usize width,
     for (usize k = 0; k < peaks_0based.size(); ++k) {
         const i64 rbin = peaks_0based[k].row;
         const i64 cbin = peaks_0based[k].col;
-        if (cbin < 0 || cbin >= as<i64>(theta_deg.size()) || rbin < 0
-            || rbin >= as<i64>(rho.size())) {
+        if (cbin < 0 || cbin >= as<i64>(theta_deg.size()) || rbin < 0 ||
+            rbin >= as<i64>(rho.size())) {
             continue;
         }
         const f64 theta_c = theta_deg[as<usize>(cbin)] * kDeg2Rad;
@@ -1053,26 +1071,27 @@ ImageStatus houghlines_2d(ArrayRef<u8> bw_col_major, usize height, usize width,
             const f64 p2y = as<f64>(ys[hi - 1]);
             const f64 d2 = (p2x - p1x) * (p2x - p1x) + (p2y - p1y) * (p2y - p1y);
             if (d2 >= minlen_sq) {
-                out_lines.push_back(HoughLine{p1x, p1y, p2x, p2y, theta_deg[as<usize>(cbin)],
-                                              rho[as<usize>(rbin)]});
+                out_lines.push_back(
+                    HoughLine{p1x, p1y, p2x, p2y, theta_deg[as<usize>(cbin)], rho[as<usize>(rbin)]});
             }
         }
     }
-    return ImageStatus::kOk;
+    return out_lines;
 }
 
-ImageStatus imfindcircles_2d(ArrayRef<f64> gray_col_major, usize height, usize width, f64 rmin,
-                             f64 rmax, CirclePolarity polarity, CircleMethod method,
-                             f64 sensitivity, f64 edge_threshold, bool use_single_grad,
-                             Array<CircleDetection>& out_circles, Allocator* alloc) {
+Result<Array<CircleDetection>> imfindcircles_2d(MatRef<f64> gray, f64 rmin, f64 rmax,
+                                                const FindCirclesOptions& opts, Allocator* alloc) {
+    const usize height = gray.rows();
+    const usize width = gray.cols();
     const usize total = height * width;
-    if (height <= 1 || width <= 1 || gray_col_major.size() != total || !is_finite(rmin)
-        || !is_finite(rmax) || !(rmin > 0.0) || !(rmax >= rmin) || !is_finite(sensitivity)
-        || sensitivity < 0.0 || sensitivity > 1.0 || is_nan(edge_threshold)
-        || edge_threshold > 1.0) {
-        return ImageStatus::kInvalidArgument;
+    if (height <= 1 || width <= 1 || !is_finite(rmin) || !is_finite(rmax) || !(rmin > 0.0) ||
+        !(rmax >= rmin) || !is_finite(opts.sensitivity) || opts.sensitivity < 0.0 ||
+        opts.sensitivity > 1.0 || is_nan(opts.edge_threshold) || opts.edge_threshold > 1.0) {
+        return ErrorCode::InvalidArgument;
     }
-    out_circles.clear();
+    Allocator* a = alloc ? alloc : default_allocator();
+    Array<CircleDetection> out_circles(a);
+    const f64* gray_col_major = gray.data();
 
     // Flat image check.
     bool is_flat = true;
@@ -1083,10 +1102,9 @@ ImageStatus imfindcircles_2d(ArrayRef<f64> gray_col_major, usize height, usize w
         }
     }
     if (is_flat) {
-        return ImageStatus::kOk;
+        return out_circles;
     }
 
-    Allocator* a = alloc ? alloc : default_allocator();
     // Sobel gradient (convolved with replicate padding, matching chaccum).
     static constexpr f64 kHx[9] = {-1, -2, -1, 0, 0, 0, 1, 2, 1};
     static constexpr f64 kHy[9] = {-1, 0, 1, -2, 0, 2, -1, 0, 1};
@@ -1094,31 +1112,32 @@ ImageStatus imfindcircles_2d(ArrayRef<f64> gray_col_major, usize height, usize w
     gx.resize(total);
     Array<f64> gy(a);
     gy.resize(total);
-    (void)imfilter_2d(gray_col_major, height, width, ArrayRef<f64>(kHx, 9), 3, 3,
-                      PadMode::kReplicate, 0.0, false, true, gx.as_mut_ref());
-    (void)imfilter_2d(gray_col_major, height, width, ArrayRef<f64>(kHy, 9), 3, 3,
-                      PadMode::kReplicate, 0.0, false, true, gy.as_mut_ref());
+    const ImfilterOptions conv_opts{.boundary = PadMode::Replicate, .flip_kernel = true};
+    KEEL_TRY(imfilter_2d(gray, MatRef<f64>(ArrayRef<f64>(kHx, 9), 3u, 3u), conv_opts,
+                         MutMatRef<f64>(gx.as_mut_ref(), height, width)));
+    KEEL_TRY(imfilter_2d(gray, MatRef<f64>(ArrayRef<f64>(kHy, 9), 3u, 3u), conv_opts,
+                         MutMatRef<f64>(gy.as_mut_ref(), height, width)));
 
     Array<f64> grad_mag(a);
     grad_mag.resize(total);
     f64 gmax = 0.0;
     for (usize i = 0; i < total; ++i) {
-        const f64 gm = use_single_grad ? as<f64>(hypot(as<f32>(gx[i]), as<f32>(gy[i])))
-                                       : hypot(gx[i], gy[i]);
+        const f64 gm = opts.use_single_grad ? as<f64>(hypot(as<f32>(gx[i]), as<f32>(gy[i])))
+                                            : hypot(gx[i], gy[i]);
         grad_mag[i] = gm;
         if (gm > gmax) {
             gmax = gm;
         }
     }
     if (!(gmax > 0.0)) {
-        return ImageStatus::kOk;
+        return out_circles;
     }
 
-    f64 eth = edge_threshold;
+    f64 eth = opts.edge_threshold;
     if (eth < 0.0) {
         Array<f64> gnorm(a);
         gnorm.resize(total);
-        if (use_single_grad) {
+        if (opts.use_single_grad) {
             const f32 gmax_f = as<f32>(gmax);
             for (usize i = 0; i < total; ++i) {
                 gnorm[i] = as<f64>(as<f32>(grad_mag[i]) / gmax_f);
@@ -1129,11 +1148,12 @@ ImageStatus imfindcircles_2d(ArrayRef<f64> gray_col_major, usize height, usize w
             }
         }
         StaticArray<f64, 256> counts{};
-        (void)histogram(gnorm.as_ref(), 0.0, 1.0, MutArrayRef<f64>(counts.data(), 256));
-        eth = otsu_threshold(ArrayRef<f64>(counts.data(), 256), a).threshold;
+        KEEL_TRY(histogram(gnorm.as_ref(), 0.0, 1.0, counts.as_mut_ref()));
+        KEEL_TRY_ASSIGN(const OtsuResult otsu, otsu_threshold(counts.as_ref(), a));
+        eth = otsu.threshold;
     }
 
-    const f64 t = use_single_grad ? as<f64>(as<f32>(gmax) * as<f32>(eth)) : (gmax * eth);
+    const f64 t = opts.use_single_grad ? as<f64>(as<f32>(gmax) * as<f32>(eth)) : (gmax * eth);
 
     struct EdgePix {
         f64 ex;
@@ -1147,10 +1167,10 @@ ImageStatus imfindcircles_2d(ArrayRef<f64> gray_col_major, usize height, usize w
         for (usize r = 0; r < height; ++r) {
             const usize idx = c * height + r;
             if (is_finite(grad_mag[idx]) && grad_mag[idx] > t) {
-                const f64 ux = use_single_grad
+                const f64 ux = opts.use_single_grad
                                    ? as<f64>(as<f32>(gx[idx]) / as<f32>(grad_mag[idx]))
                                    : (gx[idx] / grad_mag[idx]);
-                const f64 uy = use_single_grad
+                const f64 uy = opts.use_single_grad
                                    ? as<f64>(as<f32>(gy[idx]) / as<f32>(grad_mag[idx]))
                                    : (gy[idx] / grad_mag[idx]);
                 if (is_finite(ux) && is_finite(uy)) {
@@ -1160,7 +1180,7 @@ ImageStatus imfindcircles_2d(ArrayRef<f64> gray_col_major, usize height, usize w
         }
     }
     if (edges.empty()) {
-        return ImageStatus::kOk;
+        return out_circles;
     }
 
     Array<f64> rad_vec(a);
@@ -1172,7 +1192,7 @@ ImageStatus imfindcircles_2d(ArrayRef<f64> gray_col_major, usize height, usize w
         rad_vec.push_back(rmin);
     }
     const usize nr = rad_vec.size();
-    const f64 pol_sign = (polarity == CirclePolarity::kBright) ? 1.0 : -1.0;
+    const f64 pol_sign = (opts.polarity == CirclePolarity::Bright) ? 1.0 : -1.0;
 
     Array<f64> rr_signed(a);
     rr_signed.resize(nr);
@@ -1185,7 +1205,7 @@ ImageStatus imfindcircles_2d(ArrayRef<f64> gray_col_major, usize height, usize w
     for (usize k = 0; k < nr; ++k) {
         rr_signed[k] = pol_sign * rad_vec[k];
         const f64 inv_circ = 1.0 / (2.0 * kPi * rad_vec[k]);
-        if (method == CircleMethod::kPhaseCode && nr > 1) {
+        if (opts.method == CircleMethod::PhaseCode && nr > 1) {
             const f64 phi = ((log(rad_vec[k]) - ln_r1) / (ln_rend - ln_r1) * 2.0 * kPi) - kPi;
             w0_re[k] = cos(phi) * inv_circ;
             w0_im[k] = sin(phi) * inv_circ;
@@ -1224,7 +1244,7 @@ ImageStatus imfindcircles_2d(ArrayRef<f64> gray_col_major, usize height, usize w
         }
     }
     if (!any_nz) {
-        return ImageStatus::kOk;
+        return out_circles;
     }
     bool accum_flat = true;
     for (usize i = 1; i < total; ++i) {
@@ -1234,7 +1254,7 @@ ImageStatus imfindcircles_2d(ArrayRef<f64> gray_col_major, usize height, usize w
         }
     }
     if (accum_flat) {
-        return ImageStatus::kOk;
+        return out_circles;
     }
 
     Array<f64> hd_in(a);
@@ -1263,14 +1283,15 @@ ImageStatus imfindcircles_2d(ArrayRef<f64> gray_col_major, usize height, usize w
         copy_n(hd_in.data(), accum_abs.data(), total);
     }
 
-    const f64 accum_thresh = 1.0 - sensitivity;
+    const f64 accum_thresh = 1.0 - opts.sensitivity;
     const f64 eps_t = (accum_thresh > 0.0)
                           ? (nextafter(accum_thresh, Limits<f64>::infinity()) - accum_thresh)
                           : 0.0;
     const f64 supp_thresh = max(accum_thresh - eps_t, 0.0);
     Array<f64> hd(a);
     hd.resize(total);
-    (void)imhmax_2d(hd_in.as_ref(), height, width, supp_thresh, 8, hd.as_mut_ref(), a);
+    KEEL_TRY(imhmax_2d(MatRef<f64>(hd_in.as_ref(), height, width), supp_thresh, 8,
+                       MutMatRef<f64>(hd.as_mut_ref(), height, width), a));
 
     static constexpr i32 kDr8[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
     static constexpr i32 kDc8[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
@@ -1345,7 +1366,7 @@ ImageStatus imfindcircles_2d(ArrayRef<f64> gray_col_major, usize height, usize w
         }
     }
     if (cands.empty()) {
-        return ImageStatus::kOk;
+        return out_circles;
     }
 
     stable_sort(cands.begin(), cands.end(),
@@ -1356,7 +1377,7 @@ ImageStatus imfindcircles_2d(ArrayRef<f64> gray_col_major, usize height, usize w
         f64 rad = rmin;
         if (rmin == rmax) {
             rad = rmin;
-        } else if (method == CircleMethod::kPhaseCode) {
+        } else if (opts.method == CircleMethod::PhaseCode) {
             const i64 r_idx = clamp<i64>(round_i64(cands[k].yc) - 1, 0, ml - 1);
             const i64 c_idx = clamp<i64>(round_i64(cands[k].xc) - 1, 0, nl - 1);
             const usize aidx = as<usize>(c_idx) * height + as<usize>(r_idx);
@@ -1397,11 +1418,11 @@ ImageStatus imfindcircles_2d(ArrayRef<f64> gray_col_major, usize height, usize w
             }
             rad = as<f64>(best_r);
         }
-        // Output 0-based (col, row) coordinates (caller adds +1.0 for 1-based convention).
-        out_circles.push_back(CircleDetection{cands[k].xc - 1.0, cands[k].yc - 1.0, rad,
-                                              cands[k].metric});
+        // Output 0-based (col, row) coordinates.
+        out_circles.push_back(
+            CircleDetection{cands[k].xc - 1.0, cands[k].yc - 1.0, rad, cands[k].metric});
     }
-    return ImageStatus::kOk;
+    return out_circles;
 }
 
 } // namespace keel::image

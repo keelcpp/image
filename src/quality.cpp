@@ -17,7 +17,7 @@ f64 mse(ArrayRef<f64> a, ArrayRef<f64> b) noexcept {
     return sum / as<f64>(n);
 }
 
-f64 mse_c64(ArrayRef<c64> a, ArrayRef<c64> b) noexcept {
+f64 mse(ArrayRef<c64> a, ArrayRef<c64> b) noexcept {
     const usize n = keel::min(a.size(), b.size());
     if (n == 0) return 0.0;
     f64 sum = 0.0;
@@ -61,16 +61,14 @@ f64 std2(ArrayRef<f64> img) noexcept {
     return keel::sqrt(v / as<f64>(n - 1));
 }
 
-ImageStatus gaussian_kernel_2d(usize height, usize width, f64 sigma,
-                               MutArrayRef<f64> out_col_major) noexcept {
-    if (height == 0 || width == 0 || !(sigma > 0.0) || !keel::is_finite(sigma) ||
-        height > Limits<usize>::kMax / width) {
-        return ImageStatus::kInvalidArgument;
+Error gaussian_kernel_2d(f64 sigma, MutMatRef<f64> out) noexcept {
+    if (out.empty() || !(sigma > 0.0) || !keel::is_finite(sigma)) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    const usize total = height * width;
-    if (out_col_major.size() < total) {
-        return ImageStatus::kInvalidArgument;
-    }
+    const usize height = out.rows();
+    const usize width = out.cols();
+    const usize total = out.size();
+    f64* out_col_major = out.data();
 
     const f64 cy = 0.5 * as<f64>(height - 1);
     const f64 cx = 0.5 * as<f64>(width - 1);
@@ -91,24 +89,20 @@ ImageStatus gaussian_kernel_2d(usize height, usize width, f64 sigma,
             out_col_major[i] *= inv_sum;
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus correlate_2d_replicate(ArrayRef<f64> img_col_major, usize height, usize width,
-                                   ArrayRef<f64> kernel_col_major, usize kh, usize kw,
-                                   MutArrayRef<f64> out_col_major) noexcept {
-    if (height == 0 || width == 0) {
-        return ImageStatus::kOk;
+Error correlate_2d_replicate(MatRef<f64> img, MatRef<f64> kernel, MutMatRef<f64> out) noexcept {
+    if (img.empty() || kernel.empty() || out.rows() != img.rows() || out.cols() != img.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (kh == 0 || kw == 0 || height > Limits<usize>::kMax / width ||
-        kh > Limits<usize>::kMax / kw) {
-        return ImageStatus::kInvalidArgument;
-    }
-    const usize total = height * width;
-    if (img_col_major.size() < total || kernel_col_major.size() < kh * kw ||
-        out_col_major.size() < total) {
-        return ImageStatus::kInvalidArgument;
-    }
+    const usize height = img.rows();
+    const usize width = img.cols();
+    const usize kh = kernel.rows();
+    const usize kw = kernel.cols();
+    const f64* img_col_major = img.data();
+    const f64* kernel_col_major = kernel.data();
+    f64* out_col_major = out.data();
 
     const i64 h_i = as<i64>(height);
     const i64 w_i = as<i64>(width);
@@ -136,25 +130,21 @@ ImageStatus correlate_2d_replicate(ArrayRef<f64> img_col_major, usize height, us
             out_col_major[c * height + r] = acc;
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-f64 ssim(ArrayRef<f64> a_col_major, ArrayRef<f64> b_col_major, usize height, usize width,
-         f64 dynamic_range, Allocator* alloc) {
-    if (!(dynamic_range > 0.0) || !keel::is_finite(dynamic_range)) {
-        return Limits<f64>::quiet_nan();
+Result<f64> ssim(MatRef<f64> a, MatRef<f64> b, f64 dynamic_range, Allocator* alloc) {
+    if (!(dynamic_range > 0.0) || !keel::is_finite(dynamic_range) || a.empty() ||
+        b.rows() != a.rows() || b.cols() != a.cols()) {
+        return ErrorCode::InvalidArgument;
     }
-    if (height == 0 || width == 0) return 1.0;
-    if (height > Limits<usize>::kMax / width) {
-        return Limits<f64>::quiet_nan();
-    }
-    const usize total = height * width;
-    if (a_col_major.size() < total || b_col_major.size() < total) {
-        return Limits<f64>::quiet_nan();
-    }
+    const usize height = a.rows();
+    const usize width = a.cols();
+    const usize total = a.size();
 
-    f64 kernel[11 * 11]{};
-    (void)gaussian_kernel_2d(11, 11, 1.5, kernel);
+    f64 kernel_buf[11 * 11]{};
+    (void)gaussian_kernel_2d(1.5, MutMatRef<f64>(MutArrayRef<f64>(kernel_buf, 121u), 11u, 11u));
+    const MatRef<f64> kernel_view(ArrayRef<f64>(kernel_buf, 121u), 11u, 11u);
 
     ArenaTemp scratch = keel::get_scratch(alloc);
     Array<f64> mu_a(total, scratch.allocator());
@@ -166,20 +156,25 @@ f64 ssim(ArrayRef<f64> a_col_major, ArrayRef<f64> b_col_major, usize height, usi
     Array<f64> sb2(total, scratch.allocator());
     Array<f64> sab(total, scratch.allocator());
 
-    (void)correlate_2d_replicate(a_col_major, height, width, kernel, 11, 11, mu_a);
-    (void)correlate_2d_replicate(b_col_major, height, width, kernel, 11, 11, mu_b);
+    (void)correlate_2d_replicate(a, kernel_view, MutMatRef<f64>(mu_a.as_mut_ref(), height, width));
+    (void)correlate_2d_replicate(b, kernel_view, MutMatRef<f64>(mu_b.as_mut_ref(), height, width));
 
+    const f64* a_ptr = a.data();
+    const f64* b_ptr = b.data();
     for (usize i = 0; i < total; ++i) {
-        const f64 a = a_col_major[i];
-        const f64 b = b_col_major[i];
-        aa[i] = a * a;
-        bb[i] = b * b;
-        ab[i] = a * b;
+        const f64 av = a_ptr[i];
+        const f64 bv = b_ptr[i];
+        aa[i] = av * av;
+        bb[i] = bv * bv;
+        ab[i] = av * bv;
     }
 
-    (void)correlate_2d_replicate(aa, height, width, kernel, 11, 11, sa2);
-    (void)correlate_2d_replicate(bb, height, width, kernel, 11, 11, sb2);
-    (void)correlate_2d_replicate(ab, height, width, kernel, 11, 11, sab);
+    (void)correlate_2d_replicate(MatRef<f64>(aa.as_ref(), height, width), kernel_view,
+                                 MutMatRef<f64>(sa2.as_mut_ref(), height, width));
+    (void)correlate_2d_replicate(MatRef<f64>(bb.as_ref(), height, width), kernel_view,
+                                 MutMatRef<f64>(sb2.as_mut_ref(), height, width));
+    (void)correlate_2d_replicate(MatRef<f64>(ab.as_ref(), height, width), kernel_view,
+                                 MutMatRef<f64>(sab.as_mut_ref(), height, width));
 
     constexpr f64 k1 = 0.01;
     constexpr f64 k2 = 0.03;

@@ -206,10 +206,10 @@ f64 comp_perimeter_th(ArrayRef<i32> rs, ArrayRef<i32> cs, i32 rmin, i32 rmax, i3
     f64 sum = 0.0;
     for (i32 r = 0; r < hp - 1; ++r) {
         for (i32 c = 0; c < wp - 1; ++c) {
-            const i32 p = (mask[as<usize>(r * wp + c)] ? 8 : 0)
-                        | (mask[as<usize>(r * wp + c + 1)] ? 4 : 0)
-                        | (mask[as<usize>((r + 1) * wp + c)] ? 2 : 0)
-                        | (mask[as<usize>((r + 1) * wp + c + 1)] ? 1 : 0);
+            const i32 p = (mask[as<usize>(r * wp + c)] ? 8 : 0) |
+                          (mask[as<usize>(r * wp + c + 1)] ? 4 : 0) |
+                          (mask[as<usize>((r + 1) * wp + c)] ? 2 : 0) |
+                          (mask[as<usize>((r + 1) * wp + c + 1)] ? 1 : 0);
             sum += kPerimWeights[p];
         }
     }
@@ -274,10 +274,10 @@ f64 comp_euler(ArrayRef<i32> rs, ArrayRef<i32> cs, i32 rmin, i32 rmax, i32 cmin,
     i32 n_qd = 0;
     for (i32 r = 0; r < hp - 1; ++r) {
         for (i32 c = 0; c < wp - 1; ++c) {
-            const i32 p = (mask[as<usize>(r * wp + c)] ? 8 : 0)
-                        | (mask[as<usize>(r * wp + c + 1)] ? 4 : 0)
-                        | (mask[as<usize>((r + 1) * wp + c)] ? 2 : 0)
-                        | (mask[as<usize>((r + 1) * wp + c + 1)] ? 1 : 0);
+            const i32 p = (mask[as<usize>(r * wp + c)] ? 8 : 0) |
+                          (mask[as<usize>(r * wp + c + 1)] ? 4 : 0) |
+                          (mask[as<usize>((r + 1) * wp + c)] ? 2 : 0) |
+                          (mask[as<usize>((r + 1) * wp + c + 1)] ? 1 : 0);
             const i32 pc = ((p >> 3) & 1) + ((p >> 2) & 1) + ((p >> 1) & 1) + (p & 1);
             if (pc == 1) {
                 ++n_q1;
@@ -371,20 +371,19 @@ f64 comp_convex_area(ArrayRef<i32> rs, ArrayRef<i32> cs, Allocator* a) {
 
 } // namespace
 
-ImageStatus bwlabel_2d(ArrayRef<u8> bw_col_major, usize height, usize width, i32 conn,
-                       MutArrayRef<i32> labels_col_major, i32& num_labels_out, Allocator* alloc) {
+Result<i32> bwlabel_2d(MatRef<u8> bw, i32 conn, MutMatRef<i32> out_labels, Allocator* alloc) {
+    const usize height = bw.rows();
+    const usize width = bw.cols();
     const usize total = height * width;
-    if (bw_col_major.size() != total || labels_col_major.size() != total) {
-        return ImageStatus::kInvalidArgument;
+    if (bw.empty() || out_labels.rows() != height || out_labels.cols() != width) {
+        return ErrorCode::InvalidArgument;
     }
     if (conn != 4 && conn != 8) {
         conn = 8;
     }
-    fill(labels_col_major.begin(), labels_col_major.end(), i32{0});
-    num_labels_out = 0;
-    if (total == 0) {
-        return ImageStatus::kOk;
-    }
+    const u8* bw_col_major = bw.data();
+    i32* labels_col_major = out_labels.data();
+    fill(labels_col_major, labels_col_major + total, i32{0});
 
     Allocator* a = alloc ? alloc : default_allocator();
     Array<i32> parent(a);
@@ -475,26 +474,26 @@ ImageStatus bwlabel_2d(ArrayRef<u8> bw_col_major, usize height, usize width, i32
         }
         labels_col_major[i] = remap[as<usize>(root)];
     }
-    num_labels_out = num_k;
-    return ImageStatus::kOk;
+    return num_k;
 }
 
-ImageStatus bwlabel_3d(ArrayRef<u8> vol_col_major, usize height, usize width, usize depth, i32 conn,
-                       MutArrayRef<i32> labels_col_major, i32& num_labels_out, Allocator* alloc) {
+Result<i32> bwlabel_3d(VolRef<u8> vol, i32 conn, MutVolRef<i32> out_labels, Allocator* alloc) {
+    const usize height = vol.extent(0);
+    const usize width = vol.extent(1);
+    const usize depth = vol.extent(2);
     const usize total = height * width * depth;
-    if (vol_col_major.size() != total || labels_col_major.size() != total) {
-        return ImageStatus::kInvalidArgument;
+    if (vol.empty() || out_labels.extent(0) != height || out_labels.extent(1) != width ||
+        out_labels.extent(2) != depth) {
+        return ErrorCode::InvalidArgument;
     }
-    fill(labels_col_major.begin(), labels_col_major.end(), i32{0});
-    num_labels_out = 0;
-    if (total == 0) {
-        return ImageStatus::kOk;
-    }
+    const u8* vol_col_major = vol.data();
+    i32* labels_col_major = out_labels.data();
+    fill(labels_col_major, labels_col_major + total, i32{0});
     if (conn == 0) {
         conn = (depth > 1) ? 26 : 8;
     }
-    const i32 max_dist = (depth > 1) ? ((conn == 6) ? 1 : (conn == 18 ? 2 : 3))
-                                     : ((conn == 4) ? 1 : 2);
+    const i32 max_dist =
+        (depth > 1) ? ((conn == 6) ? 1 : (conn == 18 ? 2 : 3)) : ((conn == 4) ? 1 : 2);
 
     Allocator* a = alloc ? alloc : default_allocator();
     Array<i32> parent(a);
@@ -541,8 +540,8 @@ ImageStatus bwlabel_3d(ArrayRef<u8> vol_col_major, usize height, usize width, us
                                 continue;
                             }
                             const usize nidx =
-                                (as<usize>(d + dd) * width + as<usize>(c + dc)) * height
-                                + as<usize>(r + dr);
+                                (as<usize>(d + dd) * width + as<usize>(c + dc)) * height +
+                                as<usize>(r + dr);
                             const i32 nl = labels_col_major[nidx];
                             if (nl) {
                                 const i32 x = find(node);
@@ -578,22 +577,20 @@ ImageStatus bwlabel_3d(ArrayRef<u8> vol_col_major, usize height, usize width, us
         }
         labels_col_major[i] = remap[as<usize>(find(labels_col_major[i]))];
     }
-    num_labels_out = num_k;
-    return ImageStatus::kOk;
+    return num_k;
 }
 
-ImageStatus bwperim_2d(ArrayRef<u8> bw_col_major, usize height, usize width, i32 conn,
-                       MutArrayRef<u8> out_col_major) noexcept {
-    const usize total = height * width;
-    if (bw_col_major.size() != total || out_col_major.size() != total) {
-        return ImageStatus::kInvalidArgument;
+Error bwperim_2d(MatRef<u8> bw, i32 conn, MutMatRef<u8> out) noexcept {
+    const usize height = bw.rows();
+    const usize width = bw.cols();
+    if (bw.empty() || out.rows() != height || out.cols() != width) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     if (conn != 4) {
         conn = 8;
     }
-    if (total == 0) {
-        return ImageStatus::kOk;
-    }
+    const u8* bw_col_major = bw.data();
+    u8* out_col_major = out.data();
     const i32 h = as<i32>(height);
     const i32 w = as<i32>(width);
     for (i32 c = 0; c < w; ++c) {
@@ -627,30 +624,24 @@ ImageStatus bwperim_2d(ArrayRef<u8> bw_col_major, usize height, usize width, i32
             out_col_major[idx] = boundary ? u8{1} : u8{0};
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus bwareaopen_2d(ArrayRef<u8> bw_col_major, usize height, usize width, i32 min_area,
-                          i32 conn, MutArrayRef<u8> out_col_major, Allocator* alloc) {
+Error bwareaopen_2d(MatRef<u8> bw, i32 min_area, i32 conn, MutMatRef<u8> out, Allocator* alloc) {
+    const usize height = bw.rows();
+    const usize width = bw.cols();
     const usize total = height * width;
-    if (bw_col_major.size() != total || out_col_major.size() != total) {
-        return ImageStatus::kInvalidArgument;
+    if (bw.empty() || out.rows() != height || out.cols() != width) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     if (min_area < 1) {
         min_area = 1;
     }
-    if (total == 0) {
-        return ImageStatus::kOk;
-    }
     Allocator* a = alloc ? alloc : default_allocator();
     Array<i32> labels(a);
     labels.resize(total);
-    i32 num_k = 0;
-    const ImageStatus st =
-        bwlabel_2d(bw_col_major, height, width, conn, labels.as_mut_ref(), num_k, a);
-    if (st != ImageStatus::kOk) {
-        return st;
-    }
+    KEEL_TRY_ASSIGN(const i32 num_k,
+                    bwlabel_2d(bw, conn, MutMatRef<i32>(labels.as_mut_ref(), height, width), a));
     Array<i32> count(a);
     count.assign(as<usize>(num_k) + 1, i32{0});
     for (usize i = 0; i < total; ++i) {
@@ -658,32 +649,31 @@ ImageStatus bwareaopen_2d(ArrayRef<u8> bw_col_major, usize height, usize width, 
             ++count[as<usize>(labels[i])];
         }
     }
+    u8* out_col_major = out.data();
     for (usize i = 0; i < total; ++i) {
         const i32 lab = labels[i];
         out_col_major[i] = (lab > 0 && count[as<usize>(lab)] >= min_area) ? u8{1} : u8{0};
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus bwareafilt_2d(ArrayRef<u8> bw_col_major, usize height, usize width, f64 lo, f64 hi,
-                          usize n_keep, bool keep_largest, i32 conn, MutArrayRef<u8> out_col_major,
-                          Allocator* alloc) {
+Error bwareafilt_2d(MatRef<u8> bw, f64 lo, f64 hi, usize n_keep, bool keep_largest, i32 conn,
+                    MutMatRef<u8> out, Allocator* alloc) {
+    const usize height = bw.rows();
+    const usize width = bw.cols();
     const usize total = height * width;
-    if (bw_col_major.size() != total || out_col_major.size() != total) {
-        return ImageStatus::kInvalidArgument;
+    if (bw.empty() || out.rows() != height || out.cols() != width) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    fill(out_col_major.begin(), out_col_major.end(), u8{0});
-    if (total == 0) {
-        return ImageStatus::kOk;
-    }
+    u8* out_col_major = out.data();
+    fill(out_col_major, out_col_major + total, u8{0});
     Allocator* a = alloc ? alloc : default_allocator();
     Array<i32> labels(a);
     labels.resize(total);
-    i32 num_k = 0;
-    const ImageStatus st =
-        bwlabel_2d(bw_col_major, height, width, conn, labels.as_mut_ref(), num_k, a);
-    if (st != ImageStatus::kOk || num_k == 0) {
-        return st;
+    KEEL_TRY_ASSIGN(const i32 num_k,
+                    bwlabel_2d(bw, conn, MutMatRef<i32>(labels.as_mut_ref(), height, width), a));
+    if (num_k == 0) {
+        return Error::ok();
     }
 
     Array<usize> area(a);
@@ -732,28 +722,26 @@ ImageStatus bwareafilt_2d(ArrayRef<u8> bw_col_major, usize height, usize width, 
         const i32 k = labels[i];
         out_col_major[i] = (k > 0 && keep[as<usize>(k)]) ? u8{1} : u8{0};
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus bwselect_2d(ArrayRef<u8> bw_col_major, usize height, usize width,
-                        ArrayRef<i32> seed_rows, ArrayRef<i32> seed_cols, i32 conn,
-                        MutArrayRef<u8> out_col_major, Allocator* alloc) {
+Error bwselect_2d(MatRef<u8> bw, ArrayRef<i32> seed_rows, ArrayRef<i32> seed_cols, i32 conn,
+                  MutMatRef<u8> out, Allocator* alloc) {
+    const usize height = bw.rows();
+    const usize width = bw.cols();
     const usize total = height * width;
-    if (bw_col_major.size() != total || out_col_major.size() != total) {
-        return ImageStatus::kInvalidArgument;
+    if (bw.empty() || out.rows() != height || out.cols() != width) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    fill(out_col_major.begin(), out_col_major.end(), u8{0});
-    if (total == 0) {
-        return ImageStatus::kOk;
-    }
+    u8* out_col_major = out.data();
+    fill(out_col_major, out_col_major + total, u8{0});
     Allocator* a = alloc ? alloc : default_allocator();
     Array<i32> labels(a);
     labels.resize(total);
-    i32 num_k = 0;
-    const ImageStatus st =
-        bwlabel_2d(bw_col_major, height, width, conn, labels.as_mut_ref(), num_k, a);
-    if (st != ImageStatus::kOk || num_k == 0) {
-        return st;
+    KEEL_TRY_ASSIGN(const i32 num_k,
+                    bwlabel_2d(bw, conn, MutMatRef<i32>(labels.as_mut_ref(), height, width), a));
+    if (num_k == 0) {
+        return Error::ok();
     }
 
     const i32 h = as<i32>(height);
@@ -776,14 +764,16 @@ ImageStatus bwselect_2d(ArrayRef<u8> bw_col_major, usize height, usize width,
         const i32 k = labels[i];
         out_col_major[i] = (k > 0 && keep[as<usize>(k)]) ? u8{1} : u8{0};
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus bweuler_2d(ArrayRef<u8> bw_col_major, usize height, usize width, i32 conn,
-                       f64& euler_out) noexcept {
-    if (bw_col_major.size() != height * width || (conn != 4 && conn != 8)) {
-        return ImageStatus::kInvalidArgument;
+Result<f64> bweuler_2d(MatRef<u8> bw, i32 conn) noexcept {
+    if (bw.empty() || (conn != 4 && conn != 8)) {
+        return ErrorCode::InvalidArgument;
     }
+    const usize height = bw.rows();
+    const usize width = bw.cols();
+    const u8* bw_col_major = bw.data();
     static constexpr i32 kLut8[16] = {0, 1, 1, 0, 1, 0, -2, -1, 1, -2, 0, -1, 0, -1, -1, 0};
     static constexpr i32 kLut4[16] = {0, 1, 1, 0, 1, 0, 2, -1, 1, 2, 0, -1, 0, -1, -1, 0};
     const i32* lut = (conn == 4) ? kLut4 : kLut8;
@@ -798,24 +788,23 @@ ImageStatus bweuler_2d(ArrayRef<u8> bw_col_major, usize height, usize width, i32
     i32 sum = 0;
     for (i32 r = 0; r <= m; ++r) {
         for (i32 c = 0; c <= n; ++c) {
-            const i32 idx = get(r - 1, c - 1) + 2 * get(r, c - 1) + 4 * get(r - 1, c)
-                          + 8 * get(r, c);
+            const i32 idx =
+                get(r - 1, c - 1) + 2 * get(r, c - 1) + 4 * get(r - 1, c) + 8 * get(r, c);
             sum += lut[idx];
         }
     }
-    euler_out = as<f64>(sum) / 4.0;
-    return ImageStatus::kOk;
+    return as<f64>(sum) / 4.0;
 }
 
-ImageStatus bwdist_euclidean_2d(ArrayRef<u8> bw_col_major, usize height, usize width,
-                                MutArrayRef<f64> out_dist_col_major, Allocator* alloc) {
+Error bwdist_euclidean_2d(MatRef<u8> bw, MutMatRef<f64> out_dist, Allocator* alloc) {
+    const usize height = bw.rows();
+    const usize width = bw.cols();
     const usize total = height * width;
-    if (bw_col_major.size() != total || out_dist_col_major.size() != total) {
-        return ImageStatus::kInvalidArgument;
+    if (bw.empty() || out_dist.rows() != height || out_dist.cols() != width) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (total == 0) {
-        return ImageStatus::kOk;
-    }
+    const u8* bw_col_major = bw.data();
+    f64* out_dist_col_major = out_dist.data();
     Allocator* a = alloc ? alloc : default_allocator();
     const f64 inf = Limits<f64>::infinity();
     const usize max_dim = max(height, width);
@@ -847,7 +836,7 @@ ImageStatus bwdist_euclidean_2d(ArrayRef<u8> bw_col_major, usize height, usize w
     // Pass 2: vertical DT along each column (contiguous in col-major!).
     for (usize c = 0; c < width; ++c) {
         ArrayRef<f64> col_in(g.data() + c * height, height);
-        MutArrayRef<f64> col_out(out_dist_col_major.data() + c * height, height);
+        MutArrayRef<f64> col_out(out_dist_col_major + c * height, height);
         dt_1d_parabolic(col_in, col_out, MutArrayRef<i64>(vbuf.data(), height),
                         MutArrayRef<f64>(zbuf.data(), height + 1));
         for (usize r = 0; r < height; ++r) {
@@ -855,33 +844,30 @@ ImageStatus bwdist_euclidean_2d(ArrayRef<u8> bw_col_major, usize height, usize w
             col_out[r] = is_inf(sq) ? inf : sqrt(sq);
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus bwboundaries_2d(ArrayRef<u8> bw_col_major, usize height, usize width, i32 conn,
-                            MutArrayRef<i32> labels_col_major, i32& num_labels_out,
-                            Array<BoundaryPoint>& points_out, Array<usize>& offsets_out,
-                            Allocator* alloc) {
+Result<BoundariesResult> bwboundaries_2d(MatRef<u8> bw, i32 conn, MutMatRef<i32> out_labels,
+                                         Allocator* alloc) {
+    const usize height = bw.rows();
+    const usize width = bw.cols();
     const usize total = height * width;
-    if (bw_col_major.size() != total || labels_col_major.size() != total) {
-        return ImageStatus::kInvalidArgument;
+    if (bw.empty() || out_labels.rows() != height || out_labels.cols() != width) {
+        return ErrorCode::InvalidArgument;
     }
     if (conn != 4) {
         conn = 8;
     }
-    points_out.clear();
-    offsets_out.clear();
     Allocator* a = alloc ? alloc : default_allocator();
-    const ImageStatus st =
-        bwlabel_2d(bw_col_major, height, width, conn, labels_col_major, num_labels_out, a);
-    if (st != ImageStatus::kOk) {
-        return st;
-    }
-    offsets_out.push_back(0);
+    BoundariesResult res{0, Array<BoundaryPoint>(a), Array<usize>(a)};
+    KEEL_TRY_ASSIGN(const i32 num_labels_out, bwlabel_2d(bw, conn, out_labels, a));
+    res.num_labels = num_labels_out;
+    res.offsets.push_back(0);
     if (num_labels_out == 0) {
-        return ImageStatus::kOk;
+        return res;
     }
 
+    const i32* labels_col_major = out_labels.data();
     const i32 h = as<i32>(height);
     const i32 w = as<i32>(width);
     // Start-pixel scan: first encounter in row-major order is topmost-leftmost.
@@ -914,7 +900,7 @@ ImageStatus bwboundaries_2d(ArrayRef<u8> bw_col_major, usize height, usize width
     for (i32 lab = 1; lab <= num_labels_out; ++lab) {
         const i32 r0 = start_r[as<usize>(lab)];
         const i32 c0 = start_c[as<usize>(lab)];
-        points_out.push_back(BoundaryPoint{as<i64>(r0), as<i64>(c0)});
+        res.points.push_back(BoundaryPoint{as<i64>(r0), as<i64>(c0)});
 
         bool has_nb = false;
         for (i32 d = 0; d < 8; ++d) {
@@ -924,7 +910,7 @@ ImageStatus bwboundaries_2d(ArrayRef<u8> bw_col_major, usize height, usize width
             }
         }
         if (!has_nb) {
-            offsets_out.push_back(points_out.size());
+            res.offsets.push_back(res.points.size());
             continue;
         }
 
@@ -950,31 +936,33 @@ ImageStatus bwboundaries_2d(ArrayRef<u8> bw_col_major, usize height, usize width
             const i32 nr = cur_r + kDr[found];
             const i32 nc = cur_c + kDc[found];
             prev_dir = (found + 4) % 8;
-            points_out.push_back(BoundaryPoint{as<i64>(nr), as<i64>(nc)});
+            res.points.push_back(BoundaryPoint{as<i64>(nr), as<i64>(nc)});
             if (nr == r0 && nc == c0) {
                 break;
             }
             cur_r = nr;
             cur_c = nc;
         }
-        offsets_out.push_back(points_out.size());
+        res.offsets.push_back(res.points.size());
     }
-    return ImageStatus::kOk;
+    return res;
 }
 
-f64 region_perimeter_2d(ArrayRef<i32> labels_col_major, usize height, usize width, i32 label,
-                        i32 start_row, i32 start_col, Allocator* alloc) {
+f64 region_perimeter_2d(MatRef<i32> labels, i32 label, i32 start_row, i32 start_col,
+                        Allocator* alloc) {
+    const usize height = labels.rows();
+    const usize width = labels.cols();
     const i32 h = as<i32>(height);
     const i32 w = as<i32>(width);
-    if (labels_col_major.size() != height * width || start_row < 0 || start_row >= h
-        || start_col < 0 || start_col >= w) {
+    if (labels.empty() || start_row < 0 || start_row >= h || start_col < 0 || start_col >= w) {
         return 0.0;
     }
+    const i32* labels_col_major = labels.data();
     static constexpr i32 kDr8[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
     static constexpr i32 kDc8[8] = {0, 1, 1, 1, 0, -1, -1, -1};
     auto fg = [&](i32 r, i32 c) noexcept -> bool {
-        return r >= 0 && r < h && c >= 0 && c < w
-            && labels_col_major[as<usize>(c) * height + as<usize>(r)] == label;
+        return r >= 0 && r < h && c >= 0 && c < w &&
+               labels_col_major[as<usize>(c) * height + as<usize>(r)] == label;
     };
     Allocator* a = alloc ? alloc : default_allocator();
     Array<i32> br(a);
@@ -1037,17 +1025,18 @@ f64 region_perimeter_2d(ArrayRef<i32> labels_col_major, usize height, usize widt
     return 0.980 * as<f64>(ne) + 1.406 * as<f64>(no) - 0.091 * as<f64>(nc);
 }
 
-ImageStatus region_props_2d(ArrayRef<i32> labels_col_major, usize height, usize width,
-                            i32 num_labels, u32 prop_flags, Array<RegionProps2D>& out_props,
-                            Allocator* alloc) {
-    if (labels_col_major.size() != height * width || num_labels < 0) {
-        return ImageStatus::kInvalidArgument;
-    }
-    out_props.clear();
-    if (num_labels == 0) {
-        return ImageStatus::kOk;
+Result<Array<RegionProps2D>> region_props_2d(MatRef<i32> labels, i32 num_labels, u32 prop_flags,
+                                             Allocator* alloc) {
+    const usize height = labels.rows();
+    const usize width = labels.cols();
+    if (labels.empty() || num_labels < 0) {
+        return ErrorCode::InvalidArgument;
     }
     Allocator* a = alloc ? alloc : default_allocator();
+    Array<RegionProps2D> out_props(a);
+    if (num_labels == 0) {
+        return out_props;
+    }
     const usize k_cnt = as<usize>(num_labels);
     out_props.resize(k_cnt);
 
@@ -1078,6 +1067,7 @@ ImageStatus region_props_2d(ArrayRef<i32> labels_col_major, usize height, usize 
         out_props[i].max_row = Limits<i32>::kMin;
     }
 
+    const i32* labels_col_major = labels.data();
     const i32 h = as<i32>(height);
     const i32 w = as<i32>(width);
     // Scan row-major so first_r/first_c is topmost-leftmost per label.
@@ -1131,8 +1121,8 @@ ImageStatus region_props_2d(ArrayRef<i32> labels_col_major, usize height, usize 
             p.extent = (bba > 0.0) ? (n / bba) : 0.0;
         }
         if (need_perim && p.area > 0 && first_r[idx] >= 0) {
-            p.perimeter = region_perimeter_2d(labels_col_major, height, width, as<i32>(idx + 1),
-                                              first_r[idx], first_c[idx], a);
+            p.perimeter =
+                region_perimeter_2d(labels, as<i32>(idx + 1), first_r[idx], first_c[idx], a);
         }
         if (need_moments && n > 0.0) {
             const f64 xbar = p.centroid_x;
@@ -1167,40 +1157,42 @@ ImageStatus region_props_2d(ArrayRef<i32> labels_col_major, usize height, usize 
             }
         }
     }
-    return ImageStatus::kOk;
+    return out_props;
 }
 
-ImageStatus region_component_attrs(ArrayRef<i32> pixel_rows, ArrayRef<i32> pixel_cols,
-                                   ArrayRef<usize> comp_offsets, usize height, usize width,
-                                   i32 conn, RegionAttr attr, ArrayRef<f64> marker_col_major,
-                                   MutArrayRef<f64> out_values, Allocator* alloc) {
+Error region_component_attrs(ArrayRef<i32> pixel_rows, ArrayRef<i32> pixel_cols,
+                             ArrayRef<usize> comp_offsets, usize height, usize width, i32 conn,
+                             RegionAttr attr, MatRef<f64> marker, MutArrayRef<f64> out_values,
+                             Allocator* alloc) {
     if (pixel_rows.size() != pixel_cols.size() || comp_offsets.size() == 0) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     const usize num_comps = comp_offsets.size() - 1;
     if (out_values.size() != num_comps) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    const bool needs_marker = (attr == RegionAttr::kMinIntensity
-                               || attr == RegionAttr::kMaxIntensity
-                               || attr == RegionAttr::kMeanIntensity);
-    if (needs_marker && marker_col_major.size() != height * width) {
-        return ImageStatus::kInvalidArgument;
+    const bool needs_marker =
+        (attr == RegionAttr::MinIntensity || attr == RegionAttr::MaxIntensity ||
+         attr == RegionAttr::MeanIntensity);
+    if (needs_marker && (marker.rows() != height || marker.cols() != width)) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
+    const f64* marker_col_major = marker.data();
     Allocator* a = alloc ? alloc : default_allocator();
     for (usize k = 0; k < num_comps; ++k) {
         const usize beg = comp_offsets[k];
         const usize end = comp_offsets[k + 1];
         if (beg > end || end > pixel_rows.size()) {
-            return ImageStatus::kInvalidArgument;
+            return Error{ErrorCode::InvalidArgument, 0};
         }
         const usize n = end - beg;
         if (n == 0) {
-            out_values[k] = (attr == RegionAttr::kCircularity || attr == RegionAttr::kSolidity ||
-                             attr == RegionAttr::kMinIntensity || attr == RegionAttr::kMaxIntensity ||
-                             attr == RegionAttr::kMeanIntensity)
-                                ? kNaN
-                                : 0.0;
+            out_values[k] =
+                (attr == RegionAttr::Circularity || attr == RegionAttr::Solidity ||
+                 attr == RegionAttr::MinIntensity || attr == RegionAttr::MaxIntensity ||
+                 attr == RegionAttr::MeanIntensity)
+                    ? kNaN
+                    : 0.0;
             continue;
         }
         ArrayRef<i32> rs(pixel_rows.data() + beg, n);
@@ -1213,7 +1205,7 @@ ImageStatus region_component_attrs(ArrayRef<i32> pixel_rows, ArrayRef<i32> pixel
             if (needs_marker &&
                 (rs[i] < 0 || cs[i] < 0 || as<usize>(rs[i]) >= height ||
                  as<usize>(cs[i]) >= width)) {
-                return ImageStatus::kInvalidArgument;
+                return Error{ErrorCode::InvalidArgument, 0};
             }
             if (rs[i] < rmin) {
                 rmin = rs[i];
@@ -1230,118 +1222,106 @@ ImageStatus region_component_attrs(ArrayRef<i32> pixel_rows, ArrayRef<i32> pixel
         }
         f64 val = 0.0;
         switch (attr) {
-            case RegionAttr::kArea:
+            case RegionAttr::Area:
                 val = as<f64>(n);
                 break;
-            case RegionAttr::kEquivDiameter:
+            case RegionAttr::EquivDiameter:
                 val = 2.0 * sqrt(as<f64>(n) / kPi);
                 break;
-            case RegionAttr::kExtent: {
+            case RegionAttr::Extent: {
                 const i32 bw = cmax - cmin + 1;
                 const i32 bh = rmax - rmin + 1;
                 val = (bw > 0 && bh > 0) ? (as<f64>(n) / (as<f64>(bw) * as<f64>(bh))) : 0.0;
                 break;
             }
-            case RegionAttr::kMajorAxisLength:
+            case RegionAttr::MajorAxisLength:
                 val = compute_comp_axis(rs, cs).major;
                 break;
-            case RegionAttr::kMinorAxisLength:
+            case RegionAttr::MinorAxisLength:
                 val = compute_comp_axis(rs, cs).minor;
                 break;
-            case RegionAttr::kEccentricity:
+            case RegionAttr::Eccentricity:
                 val = compute_comp_axis(rs, cs).eccentricity;
                 break;
-            case RegionAttr::kOrientation:
+            case RegionAttr::Orientation:
                 val = compute_comp_axis(rs, cs).orientation_deg;
                 break;
-            case RegionAttr::kPerimeter:
+            case RegionAttr::Perimeter:
                 val = comp_perimeter_th(rs, cs, rmin, rmax, cmin, cmax, a);
                 break;
-            case RegionAttr::kPerimeterOld:
+            case RegionAttr::PerimeterOld:
                 val = comp_perimeter_old(rs, cs, rmin, rmax, cmin, cmax, a);
                 break;
-            case RegionAttr::kCircularity: {
+            case RegionAttr::Circularity: {
                 const f64 per = comp_perimeter_th(rs, cs, rmin, rmax, cmin, cmax, a);
                 val = (per > 0.0) ? (4.0 * kPi * as<f64>(n) / (per * per)) : kNaN;
                 break;
             }
-            case RegionAttr::kConvexArea:
+            case RegionAttr::ConvexArea:
                 val = comp_convex_area(rs, cs, a);
                 break;
-            case RegionAttr::kSolidity: {
+            case RegionAttr::Solidity: {
                 const f64 ca = comp_convex_area(rs, cs, a);
                 val = (ca > 0.0) ? (as<f64>(n) / ca) : kNaN;
                 break;
             }
-            case RegionAttr::kEulerNumber:
+            case RegionAttr::EulerNumber:
                 val = comp_euler(rs, cs, rmin, rmax, cmin, cmax, conn, a);
                 break;
-            case RegionAttr::kFilledArea:
+            case RegionAttr::FilledArea:
                 val = comp_filled_area(rs, cs, rmin, rmax, cmin, cmax, a);
                 break;
-            case RegionAttr::kMinIntensity: {
-                if (n == 0) {
-                    val = kNaN;
-                } else {
-                    f64 m = Limits<f64>::infinity();
-                    for (usize i = 0; i < n; ++i) {
-                        const f64 v = marker_col_major[as<usize>(cs[i]) * height + as<usize>(rs[i])];
-                        if (v < m) {
-                            m = v;
-                        }
+            case RegionAttr::MinIntensity: {
+                f64 m = Limits<f64>::infinity();
+                for (usize i = 0; i < n; ++i) {
+                    const f64 v = marker_col_major[as<usize>(cs[i]) * height + as<usize>(rs[i])];
+                    if (v < m) {
+                        m = v;
                     }
-                    val = m;
                 }
+                val = m;
                 break;
             }
-            case RegionAttr::kMaxIntensity: {
-                if (n == 0) {
-                    val = kNaN;
-                } else {
-                    f64 m = -Limits<f64>::infinity();
-                    for (usize i = 0; i < n; ++i) {
-                        const f64 v = marker_col_major[as<usize>(cs[i]) * height + as<usize>(rs[i])];
-                        if (v > m) {
-                            m = v;
-                        }
+            case RegionAttr::MaxIntensity: {
+                f64 m = -Limits<f64>::infinity();
+                for (usize i = 0; i < n; ++i) {
+                    const f64 v = marker_col_major[as<usize>(cs[i]) * height + as<usize>(rs[i])];
+                    if (v > m) {
+                        m = v;
                     }
-                    val = m;
                 }
+                val = m;
                 break;
             }
-            case RegionAttr::kMeanIntensity: {
-                if (n == 0) {
-                    val = kNaN;
-                } else {
-                    f64 s = 0.0;
-                    for (usize i = 0; i < n; ++i) {
-                        s += marker_col_major[as<usize>(cs[i]) * height + as<usize>(rs[i])];
-                    }
-                    val = s / as<f64>(n);
+            case RegionAttr::MeanIntensity: {
+                f64 s = 0.0;
+                for (usize i = 0; i < n; ++i) {
+                    s += marker_col_major[as<usize>(cs[i]) * height + as<usize>(rs[i])];
                 }
+                val = s / as<f64>(n);
                 break;
             }
         }
         out_values[k] = val;
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus freeman_chain_code(ArrayRef<f64> rows, ArrayRef<f64> cols, Array<f64>& out_fcc,
-                               Array<f64>& out_diff) {
+Result<ChainCodeResult> freeman_chain_code(ArrayRef<f64> rows, ArrayRef<f64> cols,
+                                           Allocator* alloc) {
     if (rows.size() != cols.size()) {
-        return ImageStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
-    out_fcc.clear();
-    out_diff.clear();
+    Allocator* a = alloc ? alloc : default_allocator();
+    ChainCodeResult out{Array<f64>(a), Array<f64>(a)};
     const usize n = rows.size();
     if (n == 0) {
-        return ImageStatus::kOk;
+        return out;
     }
     const bool closed = (rows[0] == rows[n - 1] && cols[0] == cols[n - 1]);
     const usize n_codes = closed ? (n - 1) : n;
-    out_fcc.resize(n_codes);
-    out_diff.resize(n_codes);
+    out.fcc.resize(n_codes);
+    out.diff.resize(n_codes);
 
     auto dir_code = [](i32 dr, i32 dc) noexcept -> f64 {
         if (dr == -1 && dc == -1) return 3.0;
@@ -1360,23 +1340,23 @@ ImageStatus freeman_chain_code(ArrayRef<f64> rows, ArrayRef<f64> cols, Array<f64
         const f64 df_r = rows[next] - rows[k];
         const f64 df_c = cols[next] - cols[k];
         if (!is_finite(df_r) || !is_finite(df_c) || abs(df_r) > 1.5 || abs(df_c) > 1.5) {
-            out_fcc[k] = kNaN;
+            out.fcc[k] = kNaN;
             continue;
         }
         const i32 dr = as<i32>(round(df_r));
         const i32 dc = as<i32>(round(df_c));
-        out_fcc[k] = dir_code(dr, dc);
+        out.fcc[k] = dir_code(dr, dc);
     }
     for (usize k = 0; k < n_codes; ++k) {
-        const f64 a = out_fcc[k];
-        const f64 b = out_fcc[(k + 1) % n_codes];
-        f64 m = fmod(b - a, 8.0);
+        const f64 ca = out.fcc[k];
+        const f64 cb = out.fcc[(k + 1) % n_codes];
+        f64 m = fmod(cb - ca, 8.0);
         if (m < 0.0) {
             m += 8.0;
         }
-        out_diff[k] = m;
+        out.diff[k] = m;
     }
-    return ImageStatus::kOk;
+    return out;
 }
 
 } // namespace keel::image

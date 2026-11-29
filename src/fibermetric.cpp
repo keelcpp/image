@@ -147,20 +147,20 @@ void eigvals_3x3_sym(f64 a11, f64 a22, f64 a33, f64 a12, f64 a13, f64 a23, f64& 
 
 } // namespace
 
-ImageStatus fibermetric_2d(ArrayRef<f64> img_col_major, usize height, usize width,
-                           ArrayRef<f64> thickness, f64 sensitivity, bool bright,
-                           MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    if (height < 2u || width < 2u || height > Limits<usize>::kMax / width || thickness.empty() ||
-        !keel::is_finite(sensitivity) || !(sensitivity > 0.0)) {
-        return ImageStatus::kInvalidArgument;
+Error fibermetric_2d(MatRef<f64> img, ArrayRef<f64> thickness, f64 sensitivity, bool bright,
+                     MutMatRef<f64> out, Allocator* alloc) {
+    const usize height = img.rows();
+    const usize width = img.cols();
+    if (img.empty() || height < 2u || width < 2u || out.rows() != height || out.cols() != width ||
+        thickness.empty() || !keel::is_finite(sensitivity) || !(sensitivity > 0.0)) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    const usize n = height * width;
-    if (img_col_major.size() < n || out_col_major.size() < n) {
-        return ImageStatus::kInvalidArgument;
-    }
+    const usize n = img.size();
+    const ArrayRef<f64> img_col_major(img.data(), n);
+    MutArrayRef<f64> out_col_major(out.data(), n);
     for (usize i = 0; i < thickness.size(); ++i) {
         if (!keel::is_finite(thickness[i]) || !(thickness[i] > 0.0) || thickness[i] > 1e6) {
-            return ImageStatus::kInvalidArgument;
+            return Error{ErrorCode::InvalidArgument, 0};
         }
     }
 
@@ -208,25 +208,26 @@ ImageStatus fibermetric_2d(ArrayRef<f64> img_col_major, usize height, usize widt
         }
     }
     for (usize i = 0; i < n; ++i) out_col_major[i] = acc[i];
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus fibermetric_3d(ArrayRef<f64> vol_col_major, usize height, usize width, usize depth,
-                           ArrayRef<f64> thickness, f64 sensitivity, bool bright,
-                           MutArrayRef<f64> out_col_major, Allocator* alloc) {
-    if (height < 2u || width < 2u || depth < 2u || height > Limits<usize>::kMax / width ||
-        (height * width) > Limits<usize>::kMax / depth || thickness.empty() ||
+Error fibermetric_3d(VolRef<f64> vol, ArrayRef<f64> thickness, f64 sensitivity, bool bright,
+                     MutVolRef<f64> out, Allocator* alloc) {
+    const usize height = vol.extent(0);
+    const usize width = vol.extent(1);
+    const usize depth = vol.extent(2);
+    if (vol.empty() || height < 2u || width < 2u || depth < 2u || out.extent(0) != height ||
+        out.extent(1) != width || out.extent(2) != depth || thickness.empty() ||
         !keel::is_finite(sensitivity) || !(sensitivity > 0.0)) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     const usize hw = height * width;
-    const usize n = hw * depth;
-    if (vol_col_major.size() < n || out_col_major.size() < n) {
-        return ImageStatus::kInvalidArgument;
-    }
+    const usize n = vol.size();
+    const ArrayRef<f64> vol_col_major(vol.data(), n);
+    MutArrayRef<f64> out_col_major(out.data(), n);
     for (usize i = 0; i < thickness.size(); ++i) {
         if (!keel::is_finite(thickness[i]) || !(thickness[i] > 0.0) || thickness[i] > 1e6) {
-            return ImageStatus::kInvalidArgument;
+            return Error{ErrorCode::InvalidArgument, 0};
         }
     }
 
@@ -289,7 +290,7 @@ ImageStatus fibermetric_3d(ArrayRef<f64> vol_col_major, usize height, usize widt
         }
     }
     for (usize i = 0; i < n; ++i) out_col_major[i] = acc[i];
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
 } // namespace keel::image

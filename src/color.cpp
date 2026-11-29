@@ -40,11 +40,11 @@ constexpr f64 kXyzZn = 1.08883;
 }
 
 template <typename Fn>
-ImageStatus apply_planar3(ArrayRef<f64> a, ArrayRef<f64> b, ArrayRef<f64> c, MutArrayRef<f64> o0,
-                          MutArrayRef<f64> o1, MutArrayRef<f64> o2, Fn fn) noexcept {
+Error apply_planar3(ArrayRef<f64> a, ArrayRef<f64> b, ArrayRef<f64> c, MutArrayRef<f64> o0,
+                    MutArrayRef<f64> o1, MutArrayRef<f64> o2, Fn fn) noexcept {
     const usize n = a.size();
     if (b.size() < n || c.size() < n || o0.size() < n || o1.size() < n || o2.size() < n) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     for (usize i = 0; i < n; ++i) {
         const Color3 out = fn(a[i], b[i], c[i]);
@@ -52,7 +52,7 @@ ImageStatus apply_planar3(ArrayRef<f64> a, ArrayRef<f64> b, ArrayRef<f64> c, Mut
         o1[i] = out.c1;
         o2[i] = out.c2;
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
 } // namespace
@@ -200,23 +200,23 @@ Color3 lab_to_rgb(f64 l, f64 a, f64 b) noexcept {
     return xyz_to_rgb(xyz.c0, xyz.c1, xyz.c2);
 }
 
-ImageStatus rgb_to_gray_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
-                               MutArrayRef<f64> gray) noexcept {
+Error rgb_to_gray_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
+                         MutArrayRef<f64> gray) noexcept {
     const usize n = r.size();
     if (g.size() < n || b.size() < n || gray.size() < n) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     for (usize i = 0; i < n; ++i) {
         gray[i] = kLumaR * r[i] + kLumaG * g[i] + kLumaB * b[i];
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus rgb_to_gray_u8_planar(ArrayRef<u8> r, ArrayRef<u8> g, ArrayRef<u8> b,
-                                  MutArrayRef<u8> gray) noexcept {
+Error rgb_to_gray_planar(ArrayRef<u8> r, ArrayRef<u8> g, ArrayRef<u8> b,
+                         MutArrayRef<u8> gray) noexcept {
     const usize n = r.size();
     if (g.size() < n || b.size() < n || gray.size() < n) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     for (usize i = 0; i < n; ++i) {
         const f64 y = kLumaR * as<f64>(r[i]) + kLumaG * as<f64>(g[i]) +
@@ -224,58 +224,58 @@ ImageStatus rgb_to_gray_u8_planar(ArrayRef<u8> r, ArrayRef<u8> g, ArrayRef<u8> b
         const f64 clamped = keel::clamp(keel::round(y), 0.0, 255.0);
         gray[i] = as<u8>(clamped);
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus rgb_to_hsv_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b, MutArrayRef<f64> h,
-                              MutArrayRef<f64> s, MutArrayRef<f64> v) noexcept {
+Error rgb_to_hsv_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b, MutArrayRef<f64> h,
+                        MutArrayRef<f64> s, MutArrayRef<f64> v) noexcept {
     return apply_planar3(r, g, b, h, s, v, rgb_to_hsv);
 }
 
-ImageStatus hsv_to_rgb_planar(ArrayRef<f64> h, ArrayRef<f64> s, ArrayRef<f64> v, MutArrayRef<f64> r,
-                              MutArrayRef<f64> g, MutArrayRef<f64> b) noexcept {
+Error hsv_to_rgb_planar(ArrayRef<f64> h, ArrayRef<f64> s, ArrayRef<f64> v, MutArrayRef<f64> r,
+                        MutArrayRef<f64> g, MutArrayRef<f64> b) noexcept {
     return apply_planar3(h, s, v, r, g, b, hsv_to_rgb);
 }
 
-ImageStatus rgb_to_ycbcr_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
-                                MutArrayRef<f64> y, MutArrayRef<f64> cb,
-                                MutArrayRef<f64> cr) noexcept {
+Error rgb_to_ycbcr_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
+                          MutArrayRef<f64> y, MutArrayRef<f64> cb,
+                          MutArrayRef<f64> cr) noexcept {
     return apply_planar3(r, g, b, y, cb, cr, rgb_to_ycbcr);
 }
 
-ImageStatus ycbcr_to_rgb_planar(ArrayRef<f64> y, ArrayRef<f64> cb, ArrayRef<f64> cr,
-                                MutArrayRef<f64> r, MutArrayRef<f64> g,
-                                MutArrayRef<f64> b) noexcept {
+Error ycbcr_to_rgb_planar(ArrayRef<f64> y, ArrayRef<f64> cb, ArrayRef<f64> cr,
+                          MutArrayRef<f64> r, MutArrayRef<f64> g,
+                          MutArrayRef<f64> b) noexcept {
     return apply_planar3(y, cb, cr, r, g, b, ycbcr_to_rgb);
 }
 
-ImageStatus rgb_to_xyz_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b, MutArrayRef<f64> x,
-                              MutArrayRef<f64> y, MutArrayRef<f64> z) noexcept {
+Error rgb_to_xyz_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b, MutArrayRef<f64> x,
+                        MutArrayRef<f64> y, MutArrayRef<f64> z) noexcept {
     return apply_planar3(r, g, b, x, y, z, rgb_to_xyz);
 }
 
-ImageStatus xyz_to_rgb_planar(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64> z, MutArrayRef<f64> r,
-                              MutArrayRef<f64> g, MutArrayRef<f64> b) noexcept {
+Error xyz_to_rgb_planar(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64> z, MutArrayRef<f64> r,
+                        MutArrayRef<f64> g, MutArrayRef<f64> b) noexcept {
     return apply_planar3(x, y, z, r, g, b, xyz_to_rgb);
 }
 
-ImageStatus xyz_to_lab_planar(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64> z, MutArrayRef<f64> l,
-                              MutArrayRef<f64> a, MutArrayRef<f64> b) noexcept {
+Error xyz_to_lab_planar(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64> z, MutArrayRef<f64> l,
+                        MutArrayRef<f64> a, MutArrayRef<f64> b) noexcept {
     return apply_planar3(x, y, z, l, a, b, xyz_to_lab);
 }
 
-ImageStatus lab_to_xyz_planar(ArrayRef<f64> l, ArrayRef<f64> a, ArrayRef<f64> b, MutArrayRef<f64> x,
-                              MutArrayRef<f64> y, MutArrayRef<f64> z) noexcept {
+Error lab_to_xyz_planar(ArrayRef<f64> l, ArrayRef<f64> a, ArrayRef<f64> b, MutArrayRef<f64> x,
+                        MutArrayRef<f64> y, MutArrayRef<f64> z) noexcept {
     return apply_planar3(l, a, b, x, y, z, lab_to_xyz);
 }
 
-ImageStatus rgb_to_lab_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b, MutArrayRef<f64> l,
-                              MutArrayRef<f64> a, MutArrayRef<f64> out_b) noexcept {
+Error rgb_to_lab_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b, MutArrayRef<f64> l,
+                        MutArrayRef<f64> a, MutArrayRef<f64> out_b) noexcept {
     return apply_planar3(r, g, b, l, a, out_b, rgb_to_lab);
 }
 
-ImageStatus lab_to_rgb_planar(ArrayRef<f64> l, ArrayRef<f64> a, ArrayRef<f64> in_b,
-                              MutArrayRef<f64> r, MutArrayRef<f64> g, MutArrayRef<f64> b) noexcept {
+Error lab_to_rgb_planar(ArrayRef<f64> l, ArrayRef<f64> a, ArrayRef<f64> in_b,
+                        MutArrayRef<f64> r, MutArrayRef<f64> g, MutArrayRef<f64> b) noexcept {
     return apply_planar3(l, a, in_b, r, g, b, lab_to_rgb);
 }
 
@@ -298,7 +298,7 @@ bool resolve_bt_params(i32 bps, WideColorSpace cs, BtWideParams& out) noexcept {
     if (bps != 10 && bps != 12) {
         return false;
     }
-    if (cs == WideColorSpace::kBt2020) {
+    if (cs == WideColorSpace::Bt2020) {
         if (bps == 10) {
             out = BtWideParams{1.099, 0.018, 64.0, 940.0};
         } else {
@@ -390,15 +390,15 @@ u16 clamp_round_u16(f64 v) noexcept {
 
 } // namespace
 
-ImageStatus rgbwide_to_ycbcr_planar(ArrayRef<u16> r, ArrayRef<u16> g, ArrayRef<u16> b,
-                                    i32 bits_per_sample, MutArrayRef<u16> y, MutArrayRef<u16> cb,
-                                    MutArrayRef<u16> cr) noexcept {
+Error rgbwide_to_ycbcr_planar(ArrayRef<u16> r, ArrayRef<u16> g, ArrayRef<u16> b,
+                              i32 bits_per_sample, MutArrayRef<u16> y, MutArrayRef<u16> cb,
+                              MutArrayRef<u16> cr) noexcept {
     if (bits_per_sample != 10 && bits_per_sample != 12) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     const usize n = r.size();
     if (g.size() != n || b.size() != n || y.size() != n || cb.size() != n || cr.size() != n) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     const f64 black_level = (bits_per_sample == 10) ? 64.0 : 256.0;
     const f64 nominal_peak = (bits_per_sample == 10) ? 940.0 : 3760.0;
@@ -415,18 +415,18 @@ ImageStatus rgbwide_to_ycbcr_planar(ArrayRef<u16> r, ArrayRef<u16> g, ArrayRef<u
         cb[i] = clamp_round_half_up_u16((224.0 * cbv + 128.0) * scale);
         cr[i] = clamp_round_half_up_u16((224.0 * crv + 128.0) * scale);
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus ycbcr_to_rgbwide_planar(ArrayRef<u16> y, ArrayRef<u16> cb, ArrayRef<u16> cr,
-                                    i32 bits_per_sample, MutArrayRef<u16> r, MutArrayRef<u16> g,
-                                    MutArrayRef<u16> b) noexcept {
+Error ycbcr_to_rgbwide_planar(ArrayRef<u16> y, ArrayRef<u16> cb, ArrayRef<u16> cr,
+                              i32 bits_per_sample, MutArrayRef<u16> r, MutArrayRef<u16> g,
+                              MutArrayRef<u16> b) noexcept {
     if (bits_per_sample != 10 && bits_per_sample != 12) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     const usize n = y.size();
     if (cb.size() != n || cr.size() != n || r.size() != n || g.size() != n || b.size() != n) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     const f64 yzero = (bits_per_sample == 10) ? 64.0 : 256.0;
     const f64 yrange = (bits_per_sample == 10) ? 876.0 : 3504.0;
@@ -445,22 +445,22 @@ ImageStatus ycbcr_to_rgbwide_planar(ArrayRef<u16> y, ArrayRef<u16> cb, ArrayRef<
         g[i] = clamp_round_half_up_u16(gv * nominal_range + black_level);
         b[i] = clamp_round_half_up_u16(bv * nominal_range + black_level);
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus rgbwide_to_xyz_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
-                                  i32 bits_per_sample, WideColorSpace cs, MutArrayRef<f64> x,
-                                  MutArrayRef<f64> y, MutArrayRef<f64> z) noexcept {
+Error rgbwide_to_xyz_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
+                            i32 bits_per_sample, WideColorSpace cs, MutArrayRef<f64> x,
+                            MutArrayRef<f64> y, MutArrayRef<f64> z) noexcept {
     BtWideParams p{};
     if (!resolve_bt_params(bits_per_sample, cs, p)) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     const usize n = r.size();
     if (g.size() != n || b.size() != n || x.size() != n || y.size() != n || z.size() != n) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     const f64 nominal_range = p.nominal_peak - p.black_level;
-    const bool use_hlg = (cs == WideColorSpace::kBt2100Hlg);
+    const bool use_hlg = (cs == WideColorSpace::Bt2100Hlg);
     for (usize i = 0; i < n; ++i) {
         const f64 nr = (r[i] - p.black_level) / nominal_range;
         const f64 ng = (g[i] - p.black_level) / nominal_range;
@@ -472,22 +472,22 @@ ImageStatus rgbwide_to_xyz_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64
         y[i] = kMBt2020D65[3] * lr + kMBt2020D65[4] * lg + kMBt2020D65[5] * lb;
         z[i] = kMBt2020D65[6] * lr + kMBt2020D65[7] * lg + kMBt2020D65[8] * lb;
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus xyz_to_rgbwide_planar(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64> z,
-                                  i32 bits_per_sample, WideColorSpace cs, MutArrayRef<u16> r,
-                                  MutArrayRef<u16> g, MutArrayRef<u16> b) noexcept {
+Error xyz_to_rgbwide_planar(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64> z,
+                            i32 bits_per_sample, WideColorSpace cs, MutArrayRef<u16> r,
+                            MutArrayRef<u16> g, MutArrayRef<u16> b) noexcept {
     BtWideParams p{};
     if (!resolve_bt_params(bits_per_sample, cs, p)) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     const usize n = x.size();
     if (y.size() != n || z.size() != n || r.size() != n || g.size() != n || b.size() != n) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     const f64 nominal_range = p.nominal_peak - p.black_level;
-    const bool use_hlg = (cs == WideColorSpace::kBt2100Hlg);
+    const bool use_hlg = (cs == WideColorSpace::Bt2100Hlg);
     f64 minv[9];
     mat3_inv(kMBt2020D65, minv);
     for (usize i = 0; i < n; ++i) {
@@ -501,18 +501,18 @@ ImageStatus xyz_to_rgbwide_planar(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64
         g[i] = clamp_round_u16(ng * nominal_range + p.black_level);
         b[i] = clamp_round_u16(nb * nominal_range + p.black_level);
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus rgb_to_ind_nearest_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
-                                      ArrayRef<f64> cmap_r, ArrayRef<f64> cmap_g,
-                                      ArrayRef<f64> cmap_b,
-                                      MutArrayRef<u32> out_idx_0based) noexcept {
+Error rgb_to_ind_nearest_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
+                                ArrayRef<f64> cmap_r, ArrayRef<f64> cmap_g,
+                                ArrayRef<f64> cmap_b,
+                                MutArrayRef<u32> out_idx_0based) noexcept {
     const usize n = r.size();
     const usize k_cnt = cmap_r.size();
     if (g.size() != n || b.size() != n || out_idx_0based.size() != n || cmap_g.size() != k_cnt
         || cmap_b.size() != k_cnt || k_cnt == 0) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     for (usize i = 0; i < n; ++i) {
         const f64 rv = r[i];
@@ -532,32 +532,30 @@ ImageStatus rgb_to_ind_nearest_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef
         }
         out_idx_0based[i] = as<u32>(best_k);
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-ImageStatus colormap_unique(ArrayRef<usize> idx_0based_in, ArrayRef<f64> map_r, ArrayRef<f64> map_g,
-                            ArrayRef<f64> map_b, MutArrayRef<usize> out_idx_0based,
-                            Array<f64>& out_r, Array<f64>& out_g, Array<f64>& out_b,
-                            Allocator* alloc) {
+Result<PlanarColormap> colormap_unique(ArrayRef<usize> idx_0based_in, ArrayRef<f64> map_r,
+                                       ArrayRef<f64> map_g, ArrayRef<f64> map_b,
+                                       MutArrayRef<usize> out_idx_0based, Allocator* alloc) {
     const usize m = map_r.size();
     const usize n = idx_0based_in.size();
     if (map_g.size() != m || map_b.size() != m || out_idx_0based.size() != n) {
-        return ImageStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
-    out_r.clear();
-    out_g.clear();
-    out_b.clear();
+    Allocator* a = alloc ? alloc : default_allocator();
+    PlanarColormap out{Array<f64>(a), Array<f64>(a), Array<f64>(a)};
     if (m == 0) {
-        return (n == 0) ? ImageStatus::kOk : ImageStatus::kInvalidArgument;
+        if (n == 0) return out;
+        return ErrorCode::InvalidArgument;
     }
     for (usize k = 0; k < m; ++k) {
         if (!keel::is_finite(map_r[k]) || !keel::is_finite(map_g[k]) ||
             !keel::is_finite(map_b[k])) {
-            return ImageStatus::kInvalidArgument;
+            return ErrorCode::InvalidArgument;
         }
     }
 
-    Allocator* a = alloc ? alloc : default_allocator();
     constexpr f64 kTol = 1.0 / 1024.0;
     Array<f64> qr(a);
     Array<f64> qg(a);
@@ -611,7 +609,7 @@ ImageStatus colormap_unique(ArrayRef<usize> idx_0based_in, ArrayRef<f64> map_r, 
     for (usize i = 0; i < n; ++i) {
         const usize orig = idx_0based_in[i];
         if (orig >= m) {
-            return ImageStatus::kInvalidArgument;
+            return ErrorCode::InvalidArgument;
         }
         out_idx_0based[i] = loc[pos[orig]];
     }
@@ -649,33 +647,35 @@ ImageStatus colormap_unique(ArrayRef<usize> idx_0based_in, ArrayRef<f64> map_r, 
     for (usize k = 0; k < nmap1; ++k) {
         if (nuse[k] > 0) {
             const usize src = kept_ndx[k];
-            out_r.push_back(qr[src]);
-            out_g.push_back(qg[src]);
-            out_b.push_back(qb[src]);
+            out.r.push_back(qr[src]);
+            out.g.push_back(qg[src]);
+            out.b.push_back(qb[src]);
         }
     }
-    return ImageStatus::kOk;
+    return out;
 }
 
-ImageStatus greedy_graph_coloring_2d(ArrayRef<i32> labels_col_major, usize height, usize width,
-                                     ArrayRef<f64> cmap_r, ArrayRef<f64> cmap_g,
-                                     ArrayRef<f64> cmap_b, Array<f64>& out_r, Array<f64>& out_g,
-                                     Array<f64>& out_b, Allocator* alloc) {
-    if (height > 0 && width > Limits<usize>::kMax / height) {
-        return ImageStatus::kInvalidArgument;
+Result<PlanarColormap> greedy_graph_coloring_2d(MatRef<i32> labels, ArrayRef<f64> cmap_r,
+                                                ArrayRef<f64> cmap_g, ArrayRef<f64> cmap_b,
+                                                Allocator* alloc) {
+    if (labels.empty()) {
+        return ErrorCode::InvalidArgument;
     }
-    const usize total = height * width;
+    const usize height = labels.rows();
+    const usize width = labels.cols();
+    const usize total = labels.size();
+    const ArrayRef<i32> labels_col_major(labels.data(), total);
     const usize nc_in = cmap_r.size();
-    if (labels_col_major.size() != total || cmap_g.size() != nc_in || cmap_b.size() != nc_in
-        || nc_in == 0) {
-        return ImageStatus::kInvalidArgument;
+    if (cmap_g.size() != nc_in || cmap_b.size() != nc_in || nc_in == 0) {
+        return ErrorCode::InvalidArgument;
     }
     Allocator* a = alloc ? alloc : default_allocator();
+    PlanarColormap out{Array<f64>(a), Array<f64>(a), Array<f64>(a)};
 
     bool tf_zero = false;
     for (usize i = 0; i < total; ++i) {
         if (labels_col_major[i] < 0) {
-            return ImageStatus::kInvalidArgument;
+            return ErrorCode::InvalidArgument;
         }
         if (labels_col_major[i] == 0) {
             tf_zero = true;
@@ -684,7 +684,7 @@ ImageStatus greedy_graph_coloring_2d(ArrayRef<i32> labels_col_major, usize heigh
     if (tf_zero) {
         for (usize i = 0; i < total; ++i) {
             if (labels_col_major[i] == Limits<i32>::kMax) {
-                return ImageStatus::kInvalidArgument;
+                return ErrorCode::InvalidArgument;
             }
         }
     }
@@ -743,19 +743,19 @@ ImageStatus greedy_graph_coloring_2d(ArrayRef<i32> labels_col_major, usize heigh
     }
 
     auto copy_fallback = [&]() {
-        out_r.resize(nc_in);
-        out_g.resize(nc_in);
-        out_b.resize(nc_in);
+        out.r.resize(nc_in);
+        out.g.resize(nc_in);
+        out.b.resize(nc_in);
         for (usize i = 0; i < nc_in; ++i) {
-            out_r[i] = cmap_r[i];
-            out_g[i] = cmap_g[i];
-            out_b[i] = cmap_b[i];
+            out.r[i] = cmap_r[i];
+            out.g[i] = cmap_g[i];
+            out.b[i] = cmap_b[i];
         }
     };
 
     if (edges.empty() || max_label <= 0) {
         copy_fallback();
-        return ImageStatus::kOk;
+        return out;
     }
 
     sort(edges.begin(), edges.end(), [](const Edge& x, const Edge& y) noexcept {
@@ -887,7 +887,7 @@ ImageStatus greedy_graph_coloring_2d(ArrayRef<i32> labels_col_major, usize heigh
     }
     if (first_node == Limits<i32>::kMax) {
         copy_fallback();
-        return ImageStatus::kOk;
+        return out;
     }
 
     Array<i32> colored_idx(a);
@@ -956,15 +956,247 @@ ImageStatus greedy_graph_coloring_2d(ArrayRef<i32> labels_col_major, usize heigh
     }
 
     const usize offset = tf_zero ? 1 : 0;
-    out_r.resize(nc_in);
-    out_g.resize(nc_in);
-    out_b.resize(nc_in);
+    out.r.resize(nc_in);
+    out.g.resize(nc_in);
+    out.b.resize(nc_in);
     for (usize i = 0; i < nc_in; ++i) {
-        out_r[i] = full_r[i + offset];
-        out_g[i] = full_g[i + offset];
-        out_b[i] = full_b[i + offset];
+        out.r[i] = full_r[i + offset];
+        out.g[i] = full_g[i + offset];
+        out.b[i] = full_b[i + offset];
     }
-    return ImageStatus::kOk;
+    return out;
+}
+
+namespace {
+
+[[nodiscard]] constexpr usize pixel_sample_bytes(PixelSampleType t) noexcept {
+    switch (t) {
+        case PixelSampleType::U8:
+        case PixelSampleType::I8:
+            return 1u;
+        case PixelSampleType::U16:
+        case PixelSampleType::I16:
+            return 2u;
+        case PixelSampleType::U32:
+        case PixelSampleType::I32:
+        case PixelSampleType::F32:
+            return 4u;
+        case PixelSampleType::F64:
+            return 8u;
+    }
+    return 0u;
+}
+
+template <typename FloatT>
+[[nodiscard]] Error interleaved_to_planar_impl(ByteRef interleaved, usize width, usize height,
+                                               usize channels, usize row_stride_bytes,
+                                               PixelSampleType sample_type,
+                                               MutVolRef<FloatT> out_planar,
+                                               bool normalize_integers) noexcept {
+    if (width == 0u || height == 0u || channels == 0u || out_planar.empty() ||
+        out_planar.extent(0) != height || out_planar.extent(1) != width ||
+        out_planar.extent(2) != channels) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    const usize bps = pixel_sample_bytes(sample_type);
+    if (bps == 0u || channels > Limits<usize>::kMax / bps ||
+        width > Limits<usize>::kMax / (channels * bps)) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    const usize tight_row = width * channels * bps;
+    const usize stride = (row_stride_bytes != 0u) ? row_stride_bytes : tight_row;
+    if (stride < tight_row) return Error{ErrorCode::InvalidArgument, 0};
+    if (height > 1u && stride > (Limits<usize>::kMax - tight_row) / (height - 1u)) {
+        return Error{ErrorCode::OutOfRange, 0};
+    }
+    const usize required = (height - 1u) * stride + tight_row;
+    if (interleaved.size() < required) return Error{ErrorCode::InvalidArgument, 0};
+
+    const usize plane_stride = height * width;
+    FloatT* dst = out_planar.data();
+    const u8* src_base = interleaved.data();
+
+    for (usize r = 0u; r < height; ++r) {
+        const u8* row = src_base + r * stride;
+        for (usize c = 0u; c < width; ++c) {
+            const u8* px = row + c * channels * bps;
+            const usize col_row_idx = c * height + r;
+            for (usize ch = 0u; ch < channels; ++ch) {
+                const u8* sp = px + ch * bps;
+                f64 val = 0.0;
+                switch (sample_type) {
+                    case PixelSampleType::U8: {
+                        const u8 v = sp[0];
+                        val = normalize_integers ? (as<f64>(v) / 255.0) : as<f64>(v);
+                        break;
+                    }
+                    case PixelSampleType::U16: {
+                        u16 v = 0;
+                        mem_copy(&v, sp, 2u);
+                        val = normalize_integers ? (as<f64>(v) / 65535.0) : as<f64>(v);
+                        break;
+                    }
+                    case PixelSampleType::U32: {
+                        u32 v = 0;
+                        mem_copy(&v, sp, 4u);
+                        val = normalize_integers ? (as<f64>(v) / 4294967295.0) : as<f64>(v);
+                        break;
+                    }
+                    case PixelSampleType::I8: {
+                        i8 v = 0;
+                        mem_copy(&v, sp, 1u);
+                        val = normalize_integers ? ((as<f64>(v) + 128.0) / 255.0) : as<f64>(v);
+                        break;
+                    }
+                    case PixelSampleType::I16: {
+                        i16 v = 0;
+                        mem_copy(&v, sp, 2u);
+                        val = normalize_integers ? ((as<f64>(v) + 32768.0) / 65535.0) : as<f64>(v);
+                        break;
+                    }
+                    case PixelSampleType::I32: {
+                        i32 v = 0;
+                        mem_copy(&v, sp, 4u);
+                        val = normalize_integers ? ((as<f64>(v) + 2147483648.0) / 4294967295.0)
+                                                 : as<f64>(v);
+                        break;
+                    }
+                    case PixelSampleType::F32: {
+                        f32 v = 0.0f;
+                        mem_copy(&v, sp, 4u);
+                        val = as<f64>(v);
+                        break;
+                    }
+                    case PixelSampleType::F64: {
+                        mem_copy(&val, sp, 8u);
+                        break;
+                    }
+                }
+                dst[ch * plane_stride + col_row_idx] = as<FloatT>(val);
+            }
+        }
+    }
+    return Error::ok();
+}
+
+template <typename FloatT>
+[[nodiscard]] Error planar_to_interleaved_impl(VolRef<FloatT> in_planar, usize row_stride_bytes,
+                                               PixelSampleType sample_type,
+                                               MutByteRef out_interleaved,
+                                               bool normalized_integers) noexcept {
+    if (in_planar.empty()) return Error{ErrorCode::InvalidArgument, 0};
+    const usize height = in_planar.extent(0);
+    const usize width = in_planar.extent(1);
+    const usize channels = in_planar.extent(2);
+    const usize bps = pixel_sample_bytes(sample_type);
+    if (bps == 0u || channels > Limits<usize>::kMax / bps ||
+        width > Limits<usize>::kMax / (channels * bps)) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    const usize tight_row = width * channels * bps;
+    const usize stride = (row_stride_bytes != 0u) ? row_stride_bytes : tight_row;
+    if (stride < tight_row) return Error{ErrorCode::InvalidArgument, 0};
+    if (height > 1u && stride > (Limits<usize>::kMax - tight_row) / (height - 1u)) {
+        return Error{ErrorCode::OutOfRange, 0};
+    }
+    const usize required = (height - 1u) * stride + tight_row;
+    if (out_interleaved.size() < required) return Error{ErrorCode::InvalidArgument, 0};
+
+    const usize plane_stride = height * width;
+    const FloatT* src = in_planar.data();
+    u8* dst_base = out_interleaved.data();
+
+    for (usize r = 0u; r < height; ++r) {
+        u8* row = dst_base + r * stride;
+        for (usize c = 0u; c < width; ++c) {
+            u8* px = row + c * channels * bps;
+            const usize col_row_idx = c * height + r;
+            for (usize ch = 0u; ch < channels; ++ch) {
+                f64 val = as<f64>(src[ch * plane_stride + col_row_idx]);
+                if (keel::is_nan(val)) val = 0.0;
+                u8* dp = px + ch * bps;
+                switch (sample_type) {
+                    case PixelSampleType::U8: {
+                        const f64 sc = normalized_integers ? (val * 255.0) : val;
+                        dp[0] = as<u8>(keel::clamp(keel::round(sc), 0.0, 255.0));
+                        break;
+                    }
+                    case PixelSampleType::U16: {
+                        const f64 sc = normalized_integers ? (val * 65535.0) : val;
+                        const u16 v = as<u16>(keel::clamp(keel::round(sc), 0.0, 65535.0));
+                        mem_copy(dp, &v, 2u);
+                        break;
+                    }
+                    case PixelSampleType::U32: {
+                        const f64 sc = normalized_integers ? (val * 4294967295.0) : val;
+                        const u32 v = as<u32>(keel::clamp(keel::round(sc), 0.0, 4294967295.0));
+                        mem_copy(dp, &v, 4u);
+                        break;
+                    }
+                    case PixelSampleType::I8: {
+                        const f64 sc = normalized_integers ? (val * 255.0 - 128.0) : val;
+                        const i8 v = as<i8>(keel::clamp(keel::round(sc), -128.0, 127.0));
+                        mem_copy(dp, &v, 1u);
+                        break;
+                    }
+                    case PixelSampleType::I16: {
+                        const f64 sc = normalized_integers ? (val * 65535.0 - 32768.0) : val;
+                        const i16 v = as<i16>(keel::clamp(keel::round(sc), -32768.0, 32767.0));
+                        mem_copy(dp, &v, 2u);
+                        break;
+                    }
+                    case PixelSampleType::I32: {
+                        const f64 sc =
+                            normalized_integers ? (val * 4294967295.0 - 2147483648.0) : val;
+                        const i32 v =
+                            as<i32>(keel::clamp(keel::round(sc), -2147483648.0, 2147483647.0));
+                        mem_copy(dp, &v, 4u);
+                        break;
+                    }
+                    case PixelSampleType::F32: {
+                        const f32 v = as<f32>(val);
+                        mem_copy(dp, &v, 4u);
+                        break;
+                    }
+                    case PixelSampleType::F64: {
+                        mem_copy(dp, &val, 8u);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    return Error::ok();
+}
+
+} // namespace
+
+Error interleaved_to_planar_f64(ByteRef interleaved, usize width, usize height, usize channels,
+                                usize row_stride_bytes, PixelSampleType sample_type,
+                                MutVolRef<f64> out_planar, bool normalize_integers) noexcept {
+    return interleaved_to_planar_impl<f64>(interleaved, width, height, channels, row_stride_bytes,
+                                           sample_type, out_planar, normalize_integers);
+}
+
+Error planar_f64_to_interleaved(VolRef<f64> in_planar, usize row_stride_bytes,
+                                PixelSampleType sample_type, MutByteRef out_interleaved,
+                                bool normalized_integers) noexcept {
+    return planar_to_interleaved_impl<f64>(in_planar, row_stride_bytes, sample_type,
+                                           out_interleaved, normalized_integers);
+}
+
+Error interleaved_to_planar_f32(ByteRef interleaved, usize width, usize height, usize channels,
+                                usize row_stride_bytes, PixelSampleType sample_type,
+                                MutVolRef<f32> out_planar, bool normalize_integers) noexcept {
+    return interleaved_to_planar_impl<f32>(interleaved, width, height, channels, row_stride_bytes,
+                                           sample_type, out_planar, normalize_integers);
+}
+
+Error planar_f32_to_interleaved(VolRef<f32> in_planar, usize row_stride_bytes,
+                                PixelSampleType sample_type, MutByteRef out_interleaved,
+                                bool normalized_integers) noexcept {
+    return planar_to_interleaved_impl<f32>(in_planar, row_stride_bytes, sample_type,
+                                           out_interleaved, normalized_integers);
 }
 
 } // namespace keel::image

@@ -93,14 +93,13 @@ inline f64 wrap_hue_rad(f64 a, f64 b) noexcept {
 
 } // namespace
 
-ImageStatus illumwhite_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
-                              ArrayRef<u8> mask, f64 percentile, Color3& out,
-                              Allocator* alloc) {
+Result<Color3> illumwhite_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b, ByteRef mask,
+                                 f64 percentile, Allocator* alloc) {
     const usize n = r.size();
-    if (n == 0 || g.size() != n || b.size() != n) return ImageStatus::kInvalidArgument;
-    if (!mask.empty() && mask.size() != n) return ImageStatus::kInvalidArgument;
+    if (n == 0 || g.size() != n || b.size() != n) return ErrorCode::InvalidArgument;
+    if (!mask.empty() && mask.size() != n) return ErrorCode::InvalidArgument;
     if (!is_finite(percentile) || percentile < 0.0 || percentile >= 100.0) {
-        return ImageStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
 
     ArrayRef<f64> chans[3] = {r, g, b};
@@ -108,47 +107,45 @@ ImageStatus illumwhite_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
     Array<f64> plane(alloc);
     for (usize c = 0; c < 3; ++c) {
         collect_masked_channel(chans[c], mask, plane);
-        if (plane.empty()) return ImageStatus::kInvalidArgument;
+        if (plane.empty()) return ErrorCode::InvalidArgument;
         keel::sort(plane);
         const usize m = plane.size();
         usize k = as<usize>(floor(percentile * 0.01 * as<f64>(m)));
         if (k >= m) k = m - 1;
         res[c] = plane[m - k - 1];
     }
-    out = Color3{res[0], res[1], res[2]};
-    return ImageStatus::kOk;
+    return Color3{res[0], res[1], res[2]};
 }
 
-ImageStatus illumgray_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
-                             ArrayRef<u8> mask, f64 p_lo, f64 p_hi, f64 norm_exp,
-                             Color3& out, Allocator* alloc) {
+Result<Color3> illumgray_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b, ByteRef mask,
+                                f64 p_lo, f64 p_hi, f64 norm_exp, Allocator* alloc) {
     const usize n = r.size();
-    if (n == 0 || g.size() != n || b.size() != n) return ImageStatus::kInvalidArgument;
-    if (!mask.empty() && mask.size() != n) return ImageStatus::kInvalidArgument;
+    if (n == 0 || g.size() != n || b.size() != n) return ErrorCode::InvalidArgument;
+    if (!mask.empty() && mask.size() != n) return ErrorCode::InvalidArgument;
     if (!is_finite(p_lo) || !is_finite(p_hi) || !is_finite(norm_exp)) {
-        return ImageStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
     if (p_lo < 0.0 || p_lo >= 100.0 || p_hi < 0.0 || p_hi >= 100.0 || p_lo + p_hi > 100.0) {
-        return ImageStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
-    if (!(norm_exp > 0.0)) return ImageStatus::kInvalidArgument;
+    if (!(norm_exp > 0.0)) return ErrorCode::InvalidArgument;
 
     ArrayRef<f64> chans[3] = {r, g, b};
     f64 res[3] = {0.0, 0.0, 0.0};
     Array<f64> plane(alloc);
     for (usize c = 0; c < 3; ++c) {
         collect_masked_channel(chans[c], mask, plane);
-        if (plane.empty()) return ImageStatus::kInvalidArgument;
+        if (plane.empty()) return ErrorCode::InvalidArgument;
         keel::sort(plane);
         const usize m = plane.size();
         const usize k_lo = as<usize>(floor(p_lo * 0.01 * as<f64>(m)));
         const usize k_hi = as<usize>(floor(p_hi * 0.01 * as<f64>(m)));
-        if (k_lo + k_hi >= m) return ImageStatus::kInvalidArgument;
+        if (k_lo + k_hi >= m) return ErrorCode::InvalidArgument;
 
         const usize lo = k_lo;
         const usize hi = m - k_hi;
         f64 sum = 0.0;
-        f64 comp = 0.0; // Kahan compensation for high-precision accumulation
+        f64 comp = 0.0;
         for (usize k = lo; k < hi; ++k) {
             const f64 av = abs(plane[k]);
             const f64 term = (norm_exp == 1.0) ? av : pow(av, norm_exp);
@@ -160,18 +157,16 @@ ImageStatus illumgray_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
         const f64 cnt = as<f64>(hi - lo);
         res[c] = (norm_exp == 1.0) ? (sum / cnt) : (pow(sum, 1.0 / norm_exp) / cnt);
     }
-    out = Color3{res[0], res[1], res[2]};
-    return ImageStatus::kOk;
+    return Color3{res[0], res[1], res[2]};
 }
 
-ImageStatus illumpca_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
-                            ArrayRef<u8> mask, f64 percentage, Color3& out,
-                            Allocator* alloc) {
+Result<Color3> illumpca_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b, ByteRef mask,
+                               f64 percentage, Allocator* alloc) {
     const usize n = r.size();
-    if (n == 0 || g.size() != n || b.size() != n) return ImageStatus::kInvalidArgument;
-    if (!mask.empty() && mask.size() != n) return ImageStatus::kInvalidArgument;
+    if (n == 0 || g.size() != n || b.size() != n) return ErrorCode::InvalidArgument;
+    if (!mask.empty() && mask.size() != n) return ErrorCode::InvalidArgument;
     if (!is_finite(percentage) || !(percentage > 0.0) || percentage > 50.0) {
-        return ImageStatus::kInvalidArgument;
+        return ErrorCode::InvalidArgument;
     }
 
     Array<f64> rows(alloc);
@@ -193,7 +188,7 @@ ImageStatus illumpca_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
         }
     }
     const usize m = rows.size() / 3;
-    if (m == 0) return ImageStatus::kInvalidArgument;
+    if (m == 0) return ErrorCode::InvalidArgument;
 
     f64 a0[3] = {0.0, 0.0, 0.0};
     for (usize k = 0; k < m; ++k) {
@@ -205,7 +200,7 @@ ImageStatus illumpca_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
     a0[1] /= as<f64>(m);
     a0[2] /= as<f64>(m);
     const f64 norm_a0_sq = a0[0] * a0[0] + a0[1] * a0[1] + a0[2] * a0[2];
-    if (!is_finite(norm_a0_sq)) return ImageStatus::kInvalidArgument;
+    if (!is_finite(norm_a0_sq)) return ErrorCode::InvalidArgument;
 
     Array<usize> idx(m, usize{0}, alloc);
     Array<f64> proj(m, 0.0, alloc);
@@ -253,7 +248,7 @@ ImageStatus illumpca_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
     }
     const usize m_sel = selected.size() / 3;
 
-    auto set_mean_selected = [&]() noexcept {
+    auto mean_selected = [&]() noexcept -> Color3 {
         f64 sr = 0.0;
         f64 sg = 0.0;
         f64 sb = 0.0;
@@ -263,12 +258,11 @@ ImageStatus illumpca_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
             sb += selected[3 * k + 2];
         }
         const f64 inv = 1.0 / as<f64>(m_sel);
-        out = Color3{sr * inv, sg * inv, sb * inv};
+        return Color3{sr * inv, sg * inv, sb * inv};
     };
 
     if (m_sel < 2) {
-        set_mean_selected();
-        return ImageStatus::kOk;
+        return mean_selected();
     }
 
     Sym3 cov{0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
@@ -310,8 +304,7 @@ ImageStatus illumpca_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
         }
     }
     if (v_is_identity) {
-        set_mean_selected();
-        return ImageStatus::kOk;
+        return mean_selected();
     }
 
     const f64 s0 = sqrt(max(0.0, evals[order[0]]));
@@ -319,17 +312,15 @@ ImageStatus illumpca_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
     const f64 s2 = sqrt(max(0.0, evals[order[2]]));
     const f64 eps10 = 10.0 * Limits<f64>::kEpsilon;
     if ((s0 - s1) <= eps10 && (s0 - s2) <= eps10) {
-        set_mean_selected();
-        return ImageStatus::kOk;
+        return mean_selected();
     }
 
     const usize col = order[0];
-    out = Color3{
+    return Color3{
         abs(evecs[0 + 3 * col]),
         abs(evecs[1 + 3 * col]),
         abs(evecs[2 + 3 * col]),
     };
-    return ImageStatus::kOk;
 }
 
 f64 delta_e_94(Color3 lab1, Color3 lab2, f64 kL, f64 kC, f64 kH, f64 K1, f64 K2) noexcept {
@@ -416,20 +407,20 @@ f64 delta_e_2000(Color3 lab1, Color3 lab2, f64 kL, f64 kC, f64 kH, f64 K1, f64 K
     return sqrt(max(0.0, inside));
 }
 
-ImageStatus colordiff_lab_planar(ArrayRef<f64> l1, ArrayRef<f64> a1, ArrayRef<f64> b1,
-                                 ArrayRef<f64> l2, ArrayRef<f64> a2, ArrayRef<f64> b2,
-                                 ColorDiffStandard standard, f64 kL, f64 kC, f64 kH,
-                                 f64 K1, f64 K2, MutArrayRef<f64> out) noexcept {
+Error colordiff_lab_planar(ArrayRef<f64> l1, ArrayRef<f64> a1, ArrayRef<f64> b1,
+                           ArrayRef<f64> l2, ArrayRef<f64> a2, ArrayRef<f64> b2,
+                           ColorDiffStandard standard, f64 kL, f64 kC, f64 kH,
+                           f64 K1, f64 K2, MutArrayRef<f64> out) noexcept {
     const usize n = l1.size();
     if (a1.size() != n || b1.size() != n || l2.size() != n || a2.size() != n ||
         b2.size() != n || out.size() != n) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     if (!is_finite(kL) || !is_finite(kC) || !is_finite(kH) || !is_finite(K1) || !is_finite(K2) ||
         !(kL > 0.0) || !(kC > 0.0) || !(kH > 0.0) || !(K1 > 0.0) || !(K2 > 0.0)) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
-    if (standard == ColorDiffStandard::kCiede2000) {
+    if (standard == ColorDiffStandard::Ciede2000) {
         for (usize i = 0; i < n; ++i) {
             out[i] = delta_e_2000(Color3{l1[i], a1[i], b1[i]},
                                   Color3{l2[i], a2[i], b2[i]}, kL, kC, kH, K1, K2);
@@ -440,7 +431,7 @@ ImageStatus colordiff_lab_planar(ArrayRef<f64> l1, ArrayRef<f64> a1, ArrayRef<f6
                                 Color3{l2[i], a2[i], b2[i]}, kL, kC, kH, K1, K2);
         }
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
 } // namespace keel::image

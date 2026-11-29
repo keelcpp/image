@@ -6,11 +6,11 @@
 
 namespace keel::image {
 
-ImageStatus histogram(ArrayRef<f64> img, f64 min_val, f64 max_val, MutArrayRef<f64> counts) noexcept {
+Error histogram(ArrayRef<f64> img, f64 min_val, f64 max_val, MutArrayRef<f64> counts) noexcept {
     const usize nbins = counts.size();
     if (nbins == 0 || !keel::is_finite(min_val) || !keel::is_finite(max_val) ||
         !(max_val >= min_val)) {
-        return ImageStatus::kInvalidArgument;
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     for (usize i = 0; i < nbins; ++i) {
         counts[i] = 0.0;
@@ -33,22 +33,22 @@ ImageStatus histogram(ArrayRef<f64> img, f64 min_val, f64 max_val, MutArrayRef<f
         }
         counts[bin] += 1.0;
     }
-    return ImageStatus::kOk;
+    return Error::ok();
 }
 
-OtsuResult otsu_threshold(ArrayRef<f64> hist_counts, Allocator* alloc) {
+Result<OtsuResult> otsu_threshold(ArrayRef<f64> hist_counts, Allocator* alloc) {
     const usize l = hist_counts.size();
-    OtsuResult res{};
-    if (l == 0) return res;
+    if (l == 0) return ErrorCode::InvalidArgument;
 
     f64 total = 0.0;
     f64 sum_total = 0.0;
     for (usize i = 0; i < l; ++i) {
         const f64 c = hist_counts[i];
-        if (!(c >= 0.0) || !keel::is_finite(c)) return res;
+        if (!(c >= 0.0) || !keel::is_finite(c)) return ErrorCode::InvalidArgument;
         total += c;
         sum_total += as<f64>(i) * c;
     }
+    OtsuResult res{};
     if (total <= 0.0 || l == 1) {
         return res;
     }
