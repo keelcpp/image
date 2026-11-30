@@ -1174,30 +1174,30 @@ template <typename FloatT>
 
 } // namespace
 
-Error interleaved_to_planar_f64(ByteRef interleaved, usize width, usize height, usize channels,
-                                usize row_stride_bytes, PixelSampleType sample_type,
-                                bool normalize_integers, MutVolRef<f64> out_planar) noexcept {
+Error interleaved_to_planar(ByteRef interleaved, usize width, usize height, usize channels,
+                            usize row_stride_bytes, PixelSampleType sample_type,
+                            bool normalize_integers, MutVolRef<f64> out_planar) noexcept {
     return interleaved_to_planar_impl<f64>(interleaved, width, height, channels, row_stride_bytes,
                                            sample_type, out_planar, normalize_integers);
 }
 
-Error planar_f64_to_interleaved(VolRef<f64> in_planar, usize row_stride_bytes,
-                                PixelSampleType sample_type, bool normalized_integers,
-                                MutByteRef out_interleaved) noexcept {
+Error planar_to_interleaved(VolRef<f64> in_planar, usize row_stride_bytes,
+                            PixelSampleType sample_type, bool normalized_integers,
+                            MutByteRef out_interleaved) noexcept {
     return planar_to_interleaved_impl<f64>(in_planar, row_stride_bytes, sample_type,
                                            out_interleaved, normalized_integers);
 }
 
-Error interleaved_to_planar_f32(ByteRef interleaved, usize width, usize height, usize channels,
-                                usize row_stride_bytes, PixelSampleType sample_type,
-                                bool normalize_integers, MutVolRef<f32> out_planar) noexcept {
+Error interleaved_to_planar(ByteRef interleaved, usize width, usize height, usize channels,
+                            usize row_stride_bytes, PixelSampleType sample_type,
+                            bool normalize_integers, MutVolRef<f32> out_planar) noexcept {
     return interleaved_to_planar_impl<f32>(interleaved, width, height, channels, row_stride_bytes,
                                            sample_type, out_planar, normalize_integers);
 }
 
-Error planar_f32_to_interleaved(VolRef<f32> in_planar, usize row_stride_bytes,
-                                PixelSampleType sample_type, bool normalized_integers,
-                                MutByteRef out_interleaved) noexcept {
+Error planar_to_interleaved(VolRef<f32> in_planar, usize row_stride_bytes,
+                            PixelSampleType sample_type, bool normalized_integers,
+                            MutByteRef out_interleaved) noexcept {
     return planar_to_interleaved_impl<f32>(in_planar, row_stride_bytes, sample_type,
                                            out_interleaved, normalized_integers);
 }

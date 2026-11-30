@@ -1433,7 +1433,7 @@ Error ordfilt2_2d(MatRef<f64> img, i32 nth, MatRef<u8> domain, ArrayRef<f64> add
     return Error::ok();
 }
 
-Error entropyfilt_u8(MatRef<u8> img, i32 nbins, MatRef<u8> domain, MutMatRef<f64> out,
+Error entropyfilt_2d(MatRef<u8> img, i32 nbins, MatRef<u8> domain, MutMatRef<f64> out,
                      Allocator* alloc) {
     const usize height = img.rows();
     const usize width = img.cols();

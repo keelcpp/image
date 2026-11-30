@@ -117,15 +117,15 @@ void test_raster_bridge() {
     };
     MockImageView view{3, 2, 3, MockSampleType::U8, 11, ByteRef(raw, 22)};
     Array<f64> planar(2 * 3 * 3, 0.0);
-    CHECK(im::image_to_planar_f64(view, mvref(planar, 2, 3, 3)).is_ok());
+    CHECK(im::image_to_planar(view, mvref(planar, 2, 3, 3)).is_ok());
     // Col-major: pixel (r=0, c=0, ch=0) -> 255/255 = 1.0; (r=1, c=0, ch=0) -> 50/255
     CHECK_NEAR(planar[0], 1.0, 1e-12);
     CHECK_NEAR(planar[1], 50.0 / 255.0, 1e-12);
     // (r=0, c=1, ch=1) -> idx = 1*6 + 1*2 + 0 = 8 -> 255/255 = 1.0
     CHECK_NEAR(planar[8], 1.0, 1e-12);
 
-    auto roundtrip_res = im::planar_f64_to_image<MockImage>(vref(planar, 2, 3, 3),
-                                                            im::PixelSampleType::U8, true);
+    auto roundtrip_res =
+        im::planar_to_image<MockImage>(vref(planar, 2, 3, 3), im::PixelSampleType::U8, true);
     CHECK(roundtrip_res.is_ok());
     const MockImage& rt = roundtrip_res.value();
     CHECK(rt.width == 3 && rt.height == 2 && rt.channels == 3 && rt.pixels.size() == 18);
@@ -135,16 +135,25 @@ void test_raster_bridge() {
 
     // f32 planar roundtrip
     Array<f32> planar32(2 * 3 * 3, 0.0f);
-    CHECK(im::image_to_planar_f32(view, mvref(planar32, 2, 3, 3)).is_ok());
+    CHECK(im::image_to_planar(view, mvref(planar32, 2, 3, 3)).is_ok());
     Array<u8> raw32_out(18, u8{0});
-    CHECK(im::planar_f32_to_interleaved(vref(planar32, 2, 3, 3), 0, im::PixelSampleType::U8, true,
-                                        raw32_out.as_mut_ref())
+    CHECK(im::planar_to_interleaved(vref(planar32, 2, 3, 3), 0, im::PixelSampleType::U8, true,
+                                    raw32_out.as_mut_ref())
               .is_ok());
     CHECK(raw32_out[0] == 255 && raw32_out[9] == 50 && raw32_out[17] == 255);
     auto rt32_res =
-        im::planar_f32_to_image<MockImage>(vref(planar32, 2, 3, 3), im::PixelSampleType::U8, true);
+        im::planar_to_image<MockImage>(vref(planar32, 2, 3, 3), im::PixelSampleType::U8, true);
     CHECK(rt32_res.is_ok() && rt32_res.value().pixels[0] == 255 &&
           rt32_res.value().pixels[17] == 255);
+
+    // entropyfilt_2d sanity check (constant 2x2 image -> 0 entropy)
+    const u8 const_u8[4] = {42, 42, 42, 42};
+    const u8 dom_u8[9] = {1, 1, 1, 1, 1, 1, 1, 1, 1};
+    f64 ent_out[4] = {-1.0, -1.0, -1.0, -1.0};
+    CHECK(im::entropyfilt_2d(MatRef<u8>(const_u8, 2, 2), 256, MatRef<u8>(dom_u8, 3, 3),
+                             MutMatRef<f64>(ent_out, 2, 2))
+              .is_ok());
+    CHECK_NEAR(ent_out[0], 0.0, 1e-12);
 }
 
 void test_color() {

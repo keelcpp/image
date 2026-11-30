@@ -44,48 +44,46 @@ enum class PixelSampleType : u8 {
 // When `normalize_integers == true`:
 //   - unsigned integers `U8/U16/U32` map `[0, max] -> [0.0, 1.0]`
 //   - signed integers `I8/I16/I32` map `[min, max] -> [0.0, 1.0]` (`(v - min) / (max - min)`)
-[[nodiscard]] Error interleaved_to_planar_f64(ByteRef interleaved, usize width, usize height,
-                                              usize channels, usize row_stride_bytes,
-                                              PixelSampleType sample_type, bool normalize_integers,
-                                              MutVolRef<f64> out_planar) noexcept;
-[[nodiscard]] inline Error interleaved_to_planar_f64(ByteRef interleaved, usize width, usize height,
-                                                     usize channels, usize row_stride_bytes,
-                                                     PixelSampleType sample_type,
-                                                     MutVolRef<f64> out_planar) noexcept {
-    return interleaved_to_planar_f64(interleaved, width, height, channels, row_stride_bytes,
-                                     sample_type, true, out_planar);
+[[nodiscard]] Error interleaved_to_planar(ByteRef interleaved, usize width, usize height,
+                                          usize channels, usize row_stride_bytes,
+                                          PixelSampleType sample_type, bool normalize_integers,
+                                          MutVolRef<f64> out_planar) noexcept;
+[[nodiscard]] inline Error interleaved_to_planar(ByteRef interleaved, usize width, usize height,
+                                                 usize channels, usize row_stride_bytes,
+                                                 PixelSampleType sample_type,
+                                                 MutVolRef<f64> out_planar) noexcept {
+    return interleaved_to_planar(interleaved, width, height, channels, row_stride_bytes,
+                                 sample_type, true, out_planar);
 }
 
-[[nodiscard]] Error planar_f64_to_interleaved(VolRef<f64> in_planar, usize row_stride_bytes,
-                                              PixelSampleType sample_type, bool normalized_integers,
-                                              MutByteRef out_interleaved) noexcept;
-[[nodiscard]] inline Error planar_f64_to_interleaved(VolRef<f64> in_planar, usize row_stride_bytes,
-                                                     PixelSampleType sample_type,
-                                                     MutByteRef out_interleaved) noexcept {
-    return planar_f64_to_interleaved(in_planar, row_stride_bytes, sample_type, true,
-                                     out_interleaved);
+[[nodiscard]] Error planar_to_interleaved(VolRef<f64> in_planar, usize row_stride_bytes,
+                                          PixelSampleType sample_type, bool normalized_integers,
+                                          MutByteRef out_interleaved) noexcept;
+[[nodiscard]] inline Error planar_to_interleaved(VolRef<f64> in_planar, usize row_stride_bytes,
+                                                 PixelSampleType sample_type,
+                                                 MutByteRef out_interleaved) noexcept {
+    return planar_to_interleaved(in_planar, row_stride_bytes, sample_type, true, out_interleaved);
 }
 
-[[nodiscard]] Error interleaved_to_planar_f32(ByteRef interleaved, usize width, usize height,
-                                              usize channels, usize row_stride_bytes,
-                                              PixelSampleType sample_type, bool normalize_integers,
-                                              MutVolRef<f32> out_planar) noexcept;
-[[nodiscard]] inline Error interleaved_to_planar_f32(ByteRef interleaved, usize width, usize height,
-                                                     usize channels, usize row_stride_bytes,
-                                                     PixelSampleType sample_type,
-                                                     MutVolRef<f32> out_planar) noexcept {
-    return interleaved_to_planar_f32(interleaved, width, height, channels, row_stride_bytes,
-                                     sample_type, true, out_planar);
+[[nodiscard]] Error interleaved_to_planar(ByteRef interleaved, usize width, usize height,
+                                          usize channels, usize row_stride_bytes,
+                                          PixelSampleType sample_type, bool normalize_integers,
+                                          MutVolRef<f32> out_planar) noexcept;
+[[nodiscard]] inline Error interleaved_to_planar(ByteRef interleaved, usize width, usize height,
+                                                 usize channels, usize row_stride_bytes,
+                                                 PixelSampleType sample_type,
+                                                 MutVolRef<f32> out_planar) noexcept {
+    return interleaved_to_planar(interleaved, width, height, channels, row_stride_bytes,
+                                 sample_type, true, out_planar);
 }
 
-[[nodiscard]] Error planar_f32_to_interleaved(VolRef<f32> in_planar, usize row_stride_bytes,
-                                              PixelSampleType sample_type, bool normalized_integers,
-                                              MutByteRef out_interleaved) noexcept;
-[[nodiscard]] inline Error planar_f32_to_interleaved(VolRef<f32> in_planar, usize row_stride_bytes,
-                                                     PixelSampleType sample_type,
-                                                     MutByteRef out_interleaved) noexcept {
-    return planar_f32_to_interleaved(in_planar, row_stride_bytes, sample_type, true,
-                                     out_interleaved);
+[[nodiscard]] Error planar_to_interleaved(VolRef<f32> in_planar, usize row_stride_bytes,
+                                          PixelSampleType sample_type, bool normalized_integers,
+                                          MutByteRef out_interleaved) noexcept;
+[[nodiscard]] inline Error planar_to_interleaved(VolRef<f32> in_planar, usize row_stride_bytes,
+                                                 PixelSampleType sample_type,
+                                                 MutByteRef out_interleaved) noexcept {
+    return planar_to_interleaved(in_planar, row_stride_bytes, sample_type, true, out_interleaved);
 }
 
 namespace detail {
@@ -138,139 +136,81 @@ template <typename V>
 } // namespace detail
 
 // Direct zero-dependency bridge for `keel::imagefile::ImageView` / `MutImageView` / `Image`.
-template <detail::ImageViewLike View>
-[[nodiscard]] inline Error image_to_planar_f64(const View& view, bool normalize_integers,
-                                               MutVolRef<f64> out_planar) noexcept {
-    return interleaved_to_planar_f64(ByteRef(view.pixels.data(), view.pixels.size()),
-                                     as<usize>(view.width), as<usize>(view.height),
-                                     as<usize>(view.channels), detail::view_stride_bytes(view),
-                                     static_cast<PixelSampleType>(as<u8>(view.sample_type)),
-                                     normalize_integers, out_planar);
+template <detail::ImageViewLike View, typename T>
+    requires(IsSame<T, f32> || IsSame<T, f64>)
+[[nodiscard]] inline Error image_to_planar(const View& view, bool normalize_integers,
+                                           MutVolRef<T> out_planar) noexcept {
+    return interleaved_to_planar(ByteRef(view.pixels.data(), view.pixels.size()),
+                                 as<usize>(view.width), as<usize>(view.height),
+                                 as<usize>(view.channels), detail::view_stride_bytes(view),
+                                 static_cast<PixelSampleType>(as<u8>(view.sample_type)),
+                                 normalize_integers, out_planar);
 }
 
-template <detail::ImageViewLike View>
-[[nodiscard]] inline Error image_to_planar_f64(const View& view,
-                                               MutVolRef<f64> out_planar) noexcept {
-    return image_to_planar_f64(view, true, out_planar);
+template <detail::ImageViewLike View, typename T>
+    requires(IsSame<T, f32> || IsSame<T, f64>)
+[[nodiscard]] inline Error image_to_planar(const View& view, MutVolRef<T> out_planar) noexcept {
+    return image_to_planar(view, true, out_planar);
 }
 
-template <detail::ImageViewLike View>
-[[nodiscard]] inline Error image_to_planar_f64(const View& view, bool normalize_integers,
-                                               MutMatRef<f64> out_gray) noexcept {
+template <detail::ImageViewLike View, typename T>
+    requires(IsSame<T, f32> || IsSame<T, f64>)
+[[nodiscard]] inline Error image_to_planar(const View& view, bool normalize_integers,
+                                           MutMatRef<T> out_gray) noexcept {
     if (out_gray.empty()) return Error{ErrorCode::InvalidArgument, 0};
-    return image_to_planar_f64(
+    return image_to_planar(
         view, normalize_integers,
-        MutVolRef<f64>(MutArrayRef<f64>(out_gray.data(), out_gray.size()), out_gray.rows(),
-                       out_gray.cols(), 1u));
+        MutVolRef<T>(MutArrayRef<T>(out_gray.data(), out_gray.size()), out_gray.rows(),
+                     out_gray.cols(), 1u));
 }
 
-template <detail::ImageViewLike View>
-[[nodiscard]] inline Error image_to_planar_f64(const View& view, MutMatRef<f64> out_gray) noexcept {
-    return image_to_planar_f64(view, true, out_gray);
+template <detail::ImageViewLike View, typename T>
+    requires(IsSame<T, f32> || IsSame<T, f64>)
+[[nodiscard]] inline Error image_to_planar(const View& view, MutMatRef<T> out_gray) noexcept {
+    return image_to_planar(view, true, out_gray);
 }
 
-template <detail::ImageViewLike View>
-[[nodiscard]] inline Error image_to_planar_f32(const View& view, bool normalize_integers,
-                                               MutVolRef<f32> out_planar) noexcept {
-    return interleaved_to_planar_f32(ByteRef(view.pixels.data(), view.pixels.size()),
-                                     as<usize>(view.width), as<usize>(view.height),
-                                     as<usize>(view.channels), detail::view_stride_bytes(view),
-                                     static_cast<PixelSampleType>(as<u8>(view.sample_type)),
-                                     normalize_integers, out_planar);
-}
-
-template <detail::ImageViewLike View>
-[[nodiscard]] inline Error image_to_planar_f32(const View& view,
-                                               MutVolRef<f32> out_planar) noexcept {
-    return image_to_planar_f32(view, true, out_planar);
-}
-
-template <detail::ImageViewLike View>
-[[nodiscard]] inline Error image_to_planar_f32(const View& view, bool normalize_integers,
-                                               MutMatRef<f32> out_gray) noexcept {
-    if (out_gray.empty()) return Error{ErrorCode::InvalidArgument, 0};
-    return image_to_planar_f32(
-        view, normalize_integers,
-        MutVolRef<f32>(MutArrayRef<f32>(out_gray.data(), out_gray.size()), out_gray.rows(),
-                       out_gray.cols(), 1u));
-}
-
-template <detail::ImageViewLike View>
-[[nodiscard]] inline Error image_to_planar_f32(const View& view, MutMatRef<f32> out_gray) noexcept {
-    return image_to_planar_f32(view, true, out_gray);
-}
-
-template <detail::MutImageViewLike MutView>
-[[nodiscard]] inline Error planar_f64_to_image(VolRef<f64> in_planar, bool normalized_integers,
-                                               MutView& dst_view) noexcept {
+template <detail::MutImageViewLike MutView, typename T>
+    requires(IsSame<T, f32> || IsSame<T, f64>)
+[[nodiscard]] inline Error planar_to_image(VolRef<T> in_planar, bool normalized_integers,
+                                           MutView& dst_view) noexcept {
     if (in_planar.empty() || as<usize>(dst_view.height) != in_planar.extent(0) ||
         as<usize>(dst_view.width) != in_planar.extent(1) ||
         as<usize>(dst_view.channels) != in_planar.extent(2)) {
         return Error{ErrorCode::InvalidArgument, 0};
     }
-    return planar_f64_to_interleaved(
+    return planar_to_interleaved(
         in_planar, detail::view_stride_bytes(dst_view),
         static_cast<PixelSampleType>(as<u8>(dst_view.sample_type)), normalized_integers,
         MutByteRef(dst_view.pixels.data(), dst_view.pixels.size()));
 }
 
-template <detail::MutImageViewLike MutView>
-[[nodiscard]] inline Error planar_f64_to_image(VolRef<f64> in_planar, MutView& dst_view) noexcept {
-    return planar_f64_to_image(in_planar, true, dst_view);
+template <detail::MutImageViewLike MutView, typename T>
+    requires(IsSame<T, f32> || IsSame<T, f64>)
+[[nodiscard]] inline Error planar_to_image(VolRef<T> in_planar, MutView& dst_view) noexcept {
+    return planar_to_image(in_planar, true, dst_view);
 }
 
-template <detail::MutImageViewLike MutView>
-[[nodiscard]] inline Error planar_f64_to_image(MatRef<f64> in_gray, bool normalized_integers,
-                                               MutView& dst_view) noexcept {
+template <detail::MutImageViewLike MutView, typename T>
+    requires(IsSame<T, f32> || IsSame<T, f64>)
+[[nodiscard]] inline Error planar_to_image(MatRef<T> in_gray, bool normalized_integers,
+                                           MutView& dst_view) noexcept {
     if (in_gray.empty()) return Error{ErrorCode::InvalidArgument, 0};
-    return planar_f64_to_image(
-        VolRef<f64>(ArrayRef<f64>(in_gray.data(), in_gray.size()), in_gray.rows(), in_gray.cols(),
-                    1u),
+    return planar_to_image(
+        VolRef<T>(ArrayRef<T>(in_gray.data(), in_gray.size()), in_gray.rows(), in_gray.cols(), 1u),
         normalized_integers, dst_view);
 }
 
-template <detail::MutImageViewLike MutView>
-[[nodiscard]] inline Error planar_f64_to_image(MatRef<f64> in_gray, MutView& dst_view) noexcept {
-    return planar_f64_to_image(in_gray, true, dst_view);
+template <detail::MutImageViewLike MutView, typename T>
+    requires(IsSame<T, f32> || IsSame<T, f64>)
+[[nodiscard]] inline Error planar_to_image(MatRef<T> in_gray, MutView& dst_view) noexcept {
+    return planar_to_image(in_gray, true, dst_view);
 }
 
-template <detail::MutImageViewLike MutView>
-[[nodiscard]] inline Error planar_f32_to_image(VolRef<f32> in_planar, bool normalized_integers,
-                                               MutView& dst_view) noexcept {
-    if (in_planar.empty() || as<usize>(dst_view.height) != in_planar.extent(0) ||
-        as<usize>(dst_view.width) != in_planar.extent(1) ||
-        as<usize>(dst_view.channels) != in_planar.extent(2)) {
-        return Error{ErrorCode::InvalidArgument, 0};
-    }
-    return planar_f32_to_interleaved(
-        in_planar, detail::view_stride_bytes(dst_view),
-        static_cast<PixelSampleType>(as<u8>(dst_view.sample_type)), normalized_integers,
-        MutByteRef(dst_view.pixels.data(), dst_view.pixels.size()));
-}
-
-template <detail::MutImageViewLike MutView>
-[[nodiscard]] inline Error planar_f32_to_image(VolRef<f32> in_planar, MutView& dst_view) noexcept {
-    return planar_f32_to_image(in_planar, true, dst_view);
-}
-
-template <detail::MutImageViewLike MutView>
-[[nodiscard]] inline Error planar_f32_to_image(MatRef<f32> in_gray, bool normalized_integers,
-                                               MutView& dst_view) noexcept {
-    if (in_gray.empty()) return Error{ErrorCode::InvalidArgument, 0};
-    return planar_f32_to_image(
-        VolRef<f32>(ArrayRef<f32>(in_gray.data(), in_gray.size()), in_gray.rows(), in_gray.cols(),
-                    1u),
-        normalized_integers, dst_view);
-}
-
-template <detail::MutImageViewLike MutView>
-[[nodiscard]] inline Error planar_f32_to_image(MatRef<f32> in_gray, MutView& dst_view) noexcept {
-    return planar_f32_to_image(in_gray, true, dst_view);
-}
-
-template <typename Img>
-[[nodiscard]] inline Result<Img> planar_f64_to_image(
-    VolRef<f64> in_planar, PixelSampleType sample_type = PixelSampleType::U8,
+template <typename Img, typename T>
+    requires(IsSame<T, f32> || IsSame<T, f64>)
+[[nodiscard]] inline Result<Img> planar_to_image(
+    VolRef<T> in_planar, PixelSampleType sample_type = PixelSampleType::U8,
     bool normalized_integers = true, Allocator* alloc = nullptr) {
     if (in_planar.empty()) return ErrorCode::InvalidArgument;
     const usize h = in_planar.extent(0);
@@ -290,35 +230,7 @@ template <typename Img>
     out.channels = as<u16>(ch);
     out.sample_type = static_cast<decltype(out.sample_type)>(as<u8>(sample_type));
     out.pixels = Array<u8>(in_planar.size() * bps, u8{0}, alloc);
-    KEEL_TRY(planar_f64_to_interleaved(
-        in_planar, 0u, sample_type, normalized_integers,
-        MutByteRef(out.pixels.data(), out.pixels.size())));
-    return out;
-}
-
-template <typename Img>
-[[nodiscard]] inline Result<Img> planar_f32_to_image(
-    VolRef<f32> in_planar, PixelSampleType sample_type = PixelSampleType::U8,
-    bool normalized_integers = true, Allocator* alloc = nullptr) {
-    if (in_planar.empty()) return ErrorCode::InvalidArgument;
-    const usize h = in_planar.extent(0);
-    const usize w = in_planar.extent(1);
-    const usize ch = in_planar.extent(2);
-    if (w > Limits<u32>::kMax || h > Limits<u32>::kMax || ch > Limits<u16>::kMax) {
-        return ErrorCode::OutOfRange;
-    }
-    const usize bps = detail::bridge_sample_bytes(sample_type);
-    if (bps == 0u) return ErrorCode::InvalidArgument;
-    if (in_planar.size() > Limits<usize>::kMax / bps) {
-        return ErrorCode::OutOfRange;
-    }
-    Img out;
-    out.width = as<u32>(w);
-    out.height = as<u32>(h);
-    out.channels = as<u16>(ch);
-    out.sample_type = static_cast<decltype(out.sample_type)>(as<u8>(sample_type));
-    out.pixels = Array<u8>(in_planar.size() * bps, u8{0}, alloc);
-    KEEL_TRY(planar_f32_to_interleaved(
+    KEEL_TRY(planar_to_interleaved(
         in_planar, 0u, sample_type, normalized_integers,
         MutByteRef(out.pixels.data(), out.pixels.size())));
     return out;
@@ -1159,7 +1071,7 @@ struct ImfilterOptions {
 [[nodiscard]] Error ordfilt2_2d(MatRef<f64> img, i32 nth, MatRef<u8> domain,
                                 ArrayRef<f64> additive_offsets, PadMode boundary, f64 pad_value,
                                 MutMatRef<f64> out, Allocator* alloc = nullptr);
-[[nodiscard]] Error entropyfilt_u8(MatRef<u8> img, i32 nbins, MatRef<u8> domain,
+[[nodiscard]] Error entropyfilt_2d(MatRef<u8> img, i32 nbins, MatRef<u8> domain,
                                    MutMatRef<f64> out, Allocator* alloc = nullptr);
 [[nodiscard]] Error rangefilt_2d(MatRef<f64> img, MatRef<u8> domain, MutMatRef<f64> out,
                                  Allocator* alloc = nullptr);
