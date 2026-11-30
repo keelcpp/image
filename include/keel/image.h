@@ -11,12 +11,6 @@
 
 namespace keel::image {
 
-template <typename T>
-using VolRef = ColMdRef<T, 3>;
-
-template <typename T>
-using MutVolRef = MutColMdRef<T, 3>;
-
 struct Color3 {
     f64 c0 = 0.0;
     f64 c1 = 0.0;

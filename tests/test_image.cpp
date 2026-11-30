@@ -55,28 +55,28 @@ MutMatRef<T> mmref(Array<T>& a, usize h, usize w) noexcept {
     return MutMatRef<T>(a.as_mut_ref(), h, w);
 }
 template <typename T>
-im::VolRef<T> vref(ArrayRef<T> a, usize h, usize w, usize d) noexcept {
-    return im::VolRef<T>(a, h, w, d);
+VolRef<T> vref(ArrayRef<T> a, usize h, usize w, usize d) noexcept {
+    return VolRef<T>(a, h, w, d);
 }
 template <typename T, usize N>
-im::VolRef<T> vref(const T (&a)[N], usize h, usize w, usize d) noexcept {
-    return im::VolRef<T>(ArrayRef<T>(a, N), h, w, d);
+VolRef<T> vref(const T (&a)[N], usize h, usize w, usize d) noexcept {
+    return VolRef<T>(ArrayRef<T>(a, N), h, w, d);
 }
 template <typename T>
-im::VolRef<T> vref(const Array<T>& a, usize h, usize w, usize d) noexcept {
-    return im::VolRef<T>(a.as_ref(), h, w, d);
+VolRef<T> vref(const Array<T>& a, usize h, usize w, usize d) noexcept {
+    return VolRef<T>(a.as_ref(), h, w, d);
 }
 template <typename T>
-im::MutVolRef<T> mvref(MutArrayRef<T> a, usize h, usize w, usize d) noexcept {
-    return im::MutVolRef<T>(a, h, w, d);
+MutVolRef<T> mvref(MutArrayRef<T> a, usize h, usize w, usize d) noexcept {
+    return MutVolRef<T>(a, h, w, d);
 }
 template <typename T, usize N>
-im::MutVolRef<T> mvref(T (&a)[N], usize h, usize w, usize d) noexcept {
-    return im::MutVolRef<T>(MutArrayRef<T>(a, N), h, w, d);
+MutVolRef<T> mvref(T (&a)[N], usize h, usize w, usize d) noexcept {
+    return MutVolRef<T>(MutArrayRef<T>(a, N), h, w, d);
 }
 template <typename T>
-im::MutVolRef<T> mvref(Array<T>& a, usize h, usize w, usize d) noexcept {
-    return im::MutVolRef<T>(a.as_mut_ref(), h, w, d);
+MutVolRef<T> mvref(Array<T>& a, usize h, usize w, usize d) noexcept {
+    return MutVolRef<T>(a.as_mut_ref(), h, w, d);
 }
 
 void test_raster_bridge() {
