@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(keel_image VERSION 0.2.0 LANGUAGES CXX)
+project(keel_image VERSION 1.0.0 LANGUAGES CXX)
 
 option(KEEL_IMAGE_NO_EXCEPTIONS_RTTI "Compile keel_image without C++ exceptions and RTTI" OFF)
 option(KEEL_IMAGE_BUILD_TESTS "Build keel_image unit tests and header purity checks" ${PROJECT_IS_TOP_LEVEL})
@@ -18,7 +18,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        [main 09b2db0] Standardize keel core API 1.0  16 files changed, 202 insertions(+), 229 deletions(-) PUSHED keel -> 09b2db03456bb1ca0f59d2fdd08c4ba3b3ed7623 09b2db03456bb1ca0f59d2fdd08c4ba3b3ed7623
+        GIT_TAG        190d26cd7c07543d6b75b7e0275ae36bb18bc8d0
     )
     FetchContent_MakeAvailable(keel)
 endif()
@@ -38,7 +38,7 @@ if(NOT TARGET keel::fft)
     FetchContent_Declare(
         keel_fft
         GIT_REPOSITORY https://github.com/keelcpp/fft.git
-        GIT_TAG        [main 2a3f35b] Standardize keel::fft API 1.0 and update upstream GIT_TAG  6 files changed, 1662 insertions(+), 1020 deletions(-) PUSHED fft -> 2a3f35b3d1daabf838ef66c3435bce065feb1263 2a3f35b3d1daabf838ef66c3435bce065feb1263
+        GIT_TAG        5860cdcca86f3c5f8e61ac70cc054bb60662594d
     )
     FetchContent_MakeAvailable(keel_fft)
 endif()
@@ -145,8 +145,6 @@ install(FILES
 )
 
 if(KEEL_IMAGE_BUILD_TESTS)
-    enable_testing()
-
     add_executable(test_image tests/test_image.cpp)
     target_link_libraries(test_image PRIVATE keel::image)
     if(MSVC)
@@ -154,11 +152,7 @@ if(KEEL_IMAGE_BUILD_TESTS)
     else()
         target_compile_options(test_image PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    if(KEEL_IMAGE_BUILD_TESTS)
-    enable_testing()
-endif()
-
-if(COMMAND keel_enforce_guidelines)
+    if(COMMAND keel_enforce_guidelines)
         keel_enforce_guidelines(test_image
             SCOPE ALL
             BAN_RAW_INTS ALL

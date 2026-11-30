@@ -152,9 +152,12 @@ Result<Kernel2D> ftrans2(ArrayRef<f64> b, MatRef<f64> t, Allocator* alloc) {
         if (!(abs(b[i] - b[len - 1 - i]) <= sqrt_eps)) return ErrorCode::InvalidArgument;
     }
 
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+
     usize mt = 0;
     usize nt = 0;
-    Array<f64> t_buf(alloc);
+    Array<f64> t_buf(sa);
     if (t.empty()) {
         mt = 3;
         nt = 3;
@@ -183,14 +186,13 @@ Result<Kernel2D> ftrans2(ArrayRef<f64> b, MatRef<f64> t, Allocator* alloc) {
 
     const usize n = (len - 1) / 2;
     const usize shift = len / 2;
-    Array<f64> a(n + 1, 0.0, alloc);
+    Array<f64> a(n + 1, 0.0, sa);
     a[0] = b[shift % len];
     for (usize k = 1; k <= n; ++k) {
         a[k] = 2.0 * b[(k + shift) % len];
     }
 
-    Kernel2D res;
-    res.data = Array<f64>(alloc);
+    Kernel2D res(alloc);
     if (n == 0) {
         res.rows = 1;
         res.cols = 1;
@@ -202,15 +204,15 @@ Result<Kernel2D> ftrans2(ArrayRef<f64> b, MatRef<f64> t, Allocator* alloc) {
     const usize inset_r = (mt - 1) / 2;
     const usize inset_c = (nt - 1) / 2;
 
-    Array<f64> p0(1, 1.0, alloc);
+    Array<f64> p0(1, 1.0, sa);
     usize hp0 = 1;
     usize wp0 = 1;
-    Array<f64> p1(mt * nt, 0.0, alloc);
+    Array<f64> p1(mt * nt, 0.0, sa);
     for (usize i = 0; i < mt * nt; ++i) p1[i] = t_buf[i];
     usize hp1 = mt;
     usize wp1 = nt;
 
-    Array<f64> h_mat(mt * nt, 0.0, alloc);
+    Array<f64> h_mat(mt * nt, 0.0, sa);
     usize hh = mt;
     usize wh = nt;
     for (usize i = 0; i < mt * nt; ++i) h_mat[i] = p1[i] * a[1];
@@ -221,7 +223,7 @@ Result<Kernel2D> ftrans2(ArrayRef<f64> b, MatRef<f64> t, Allocator* alloc) {
     for (usize i = 2; i <= n; ++i) {
         const usize hp2 = mt + hp1 - 1;
         const usize wp2 = nt + wp1 - 1;
-        Array<f64> p2(hp2 * wp2, 0.0, alloc);
+        Array<f64> p2(hp2 * wp2, 0.0, sa);
         conv2_full(t_buf.as_ref(), mt, nt, p1.as_ref(), hp1, wp1, p2.as_mut_ref());
         for (usize k = 0; k < hp2 * wp2; ++k) p2[k] *= 2.0;
 
@@ -233,7 +235,7 @@ Result<Kernel2D> ftrans2(ArrayRef<f64> b, MatRef<f64> t, Allocator* alloc) {
             }
         }
 
-        Array<f64> h_new(hp2 * wp2, 0.0, alloc);
+        Array<f64> h_new(hp2 * wp2, 0.0, sa);
         for (usize k = 0; k < hp2 * wp2; ++k) h_new[k] = p2[k] * a[i];
         for (usize c = 0; c < wh; ++c) {
             for (usize r = 0; r < hh; ++r) {
@@ -273,7 +275,10 @@ Error fwind1(MatRef<f64> hd, ArrayRef<f64> win1, ArrayRef<f64> win2, MutMatRef<f
     if (out.rows() != m_out || out.cols() != n_out) return Error{ErrorCode::InvalidArgument, 0};
     f64* out_col_major = out.data();
 
-    Array<f64> w_mat(m_out * n_out, 0.0, alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+
+    Array<f64> w_mat(m_out * n_out, 0.0, sa);
     if (win2.empty()) {
         const f64 sqrt_eps = sqrt(Limits<f64>::kEpsilon);
         for (usize i = 0; i < n; ++i) {
@@ -281,7 +286,7 @@ Error fwind1(MatRef<f64> hd, ArrayRef<f64> win1, ArrayRef<f64> win2, MutMatRef<f
                 return Error{ErrorCode::InvalidArgument, 0};
             }
         }
-        Array<f64> t(n, 0.0, alloc);
+        Array<f64> t(n, 0.0, sa);
         for (usize i = 0; i < n; ++i) {
             t[i] = (as<f64>(i) - as<f64>(n - 1) / 2.0) * (2.0 / as<f64>(n - 1));
         }
@@ -300,7 +305,7 @@ Error fwind1(MatRef<f64> hd, ArrayRef<f64> win1, ArrayRef<f64> win2, MutMatRef<f
         }
     }
 
-    Array<f64> hd_interp(alloc);
+    Array<f64> hd_interp(sa);
     ArrayRef<f64> hd_used = hd_col_major;
     if (hh != m_out || wh != n_out) {
         hd_interp.resize(m_out * n_out, 0.0);
@@ -308,9 +313,9 @@ Error fwind1(MatRef<f64> hd, ArrayRef<f64> win1, ArrayRef<f64> win2, MutMatRef<f
         hd_used = hd_interp.as_ref();
     }
 
-    Array<f64> h(m_out * n_out, 0.0, alloc);
+    Array<f64> h(m_out * n_out, 0.0, sa);
     KEEL_TRY(fsamp2(MatRef<f64>(hd_used, m_out, n_out),
-                    MutMatRef<f64>(h.as_mut_ref(), m_out, n_out), alloc));
+                    MutMatRef<f64>(h.as_mut_ref(), m_out, n_out), sa));
     for (usize i = 0; i < m_out * n_out; ++i) {
         out_col_major[i] = h[i] * w_mat[i];
     }
@@ -331,7 +336,10 @@ Error fwind1(MatRef<c64> hd, ArrayRef<c64> win1, ArrayRef<c64> win2, MutMatRef<c
     if (out.rows() != m_out || out.cols() != n_out) return Error{ErrorCode::InvalidArgument, 0};
     c64* out_col_major = out.data();
 
-    Array<c64> w_mat(m_out * n_out, c64(0.0, 0.0), alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+
+    Array<c64> w_mat(m_out * n_out, c64(0.0, 0.0), sa);
     if (win2.empty()) {
         const f64 sqrt_eps = sqrt(Limits<f64>::kEpsilon);
         for (usize i = 0; i < n; ++i) {
@@ -340,7 +348,7 @@ Error fwind1(MatRef<c64> hd, ArrayRef<c64> win1, ArrayRef<c64> win2, MutMatRef<c
                 return Error{ErrorCode::InvalidArgument, 0};
             }
         }
-        Array<f64> t(n, 0.0, alloc);
+        Array<f64> t(n, 0.0, sa);
         for (usize i = 0; i < n; ++i) {
             t[i] = (as<f64>(i) - as<f64>(n - 1) / 2.0) * (2.0 / as<f64>(n - 1));
         }
@@ -360,7 +368,7 @@ Error fwind1(MatRef<c64> hd, ArrayRef<c64> win1, ArrayRef<c64> win2, MutMatRef<c
         }
     }
 
-    Array<c64> hd_interp(alloc);
+    Array<c64> hd_interp(sa);
     ArrayRef<c64> hd_used = hd_col_major;
     if (hh != m_out || wh != n_out) {
         hd_interp.resize(m_out * n_out, c64(0.0, 0.0));
@@ -368,9 +376,9 @@ Error fwind1(MatRef<c64> hd, ArrayRef<c64> win1, ArrayRef<c64> win2, MutMatRef<c
         hd_used = hd_interp.as_ref();
     }
 
-    Array<c64> h(m_out * n_out, c64(0.0, 0.0), alloc);
+    Array<c64> h(m_out * n_out, c64(0.0, 0.0), sa);
     KEEL_TRY(fsamp2(MatRef<c64>(hd_used, m_out, n_out),
-                    MutMatRef<c64>(h.as_mut_ref(), m_out, n_out), alloc));
+                    MutMatRef<c64>(h.as_mut_ref(), m_out, n_out), sa));
     for (usize i = 0; i < m_out * n_out; ++i) {
         out_col_major[i] = h[i] * w_mat[i];
     }
@@ -386,7 +394,10 @@ Error fwind2(MatRef<f64> hd, MatRef<f64> win, MutMatRef<f64> out, Allocator* all
     const ArrayRef<f64> hd_col_major(hd.data(), hd.size());
     const ArrayRef<f64> win_col_major(win.data(), win.size());
 
-    Array<f64> w_outer(alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+
+    Array<f64> w_outer(sa);
     ArrayRef<f64> w_ref = win_col_major;
     usize mw = hw;
     usize nw = ww;
@@ -405,7 +416,7 @@ Error fwind2(MatRef<f64> hd, MatRef<f64> win, MutMatRef<f64> out, Allocator* all
     if (out.rows() != mw || out.cols() != nw) return Error{ErrorCode::InvalidArgument, 0};
     f64* out_col_major = out.data();
 
-    Array<f64> hd_interp(alloc);
+    Array<f64> hd_interp(sa);
     ArrayRef<f64> hd_used = hd_col_major;
     if (hh != mw || wh != nw) {
         hd_interp.resize(mw * nw, 0.0);
@@ -413,8 +424,8 @@ Error fwind2(MatRef<f64> hd, MatRef<f64> win, MutMatRef<f64> out, Allocator* all
         hd_used = hd_interp.as_ref();
     }
 
-    Array<f64> h(mw * nw, 0.0, alloc);
-    KEEL_TRY(fsamp2(MatRef<f64>(hd_used, mw, nw), MutMatRef<f64>(h.as_mut_ref(), mw, nw), alloc));
+    Array<f64> h(mw * nw, 0.0, sa);
+    KEEL_TRY(fsamp2(MatRef<f64>(hd_used, mw, nw), MutMatRef<f64>(h.as_mut_ref(), mw, nw), sa));
     for (usize i = 0; i < mw * nw; ++i) {
         out_col_major[i] = h[i] * w_ref[i];
     }
@@ -430,7 +441,10 @@ Error fwind2(MatRef<c64> hd, MatRef<c64> win, MutMatRef<c64> out, Allocator* all
     const ArrayRef<c64> hd_col_major(hd.data(), hd.size());
     const ArrayRef<c64> win_col_major(win.data(), win.size());
 
-    Array<c64> w_outer(alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+
+    Array<c64> w_outer(sa);
     ArrayRef<c64> w_ref = win_col_major;
     usize mw = hw;
     usize nw = ww;
@@ -449,7 +463,7 @@ Error fwind2(MatRef<c64> hd, MatRef<c64> win, MutMatRef<c64> out, Allocator* all
     if (out.rows() != mw || out.cols() != nw) return Error{ErrorCode::InvalidArgument, 0};
     c64* out_col_major = out.data();
 
-    Array<c64> hd_interp(alloc);
+    Array<c64> hd_interp(sa);
     ArrayRef<c64> hd_used = hd_col_major;
     if (hh != mw || wh != nw) {
         hd_interp.resize(mw * nw, c64(0.0, 0.0));
@@ -457,8 +471,8 @@ Error fwind2(MatRef<c64> hd, MatRef<c64> win, MutMatRef<c64> out, Allocator* all
         hd_used = hd_interp.as_ref();
     }
 
-    Array<c64> h(mw * nw, c64(0.0, 0.0), alloc);
-    KEEL_TRY(fsamp2(MatRef<c64>(hd_used, mw, nw), MutMatRef<c64>(h.as_mut_ref(), mw, nw), alloc));
+    Array<c64> h(mw * nw, c64(0.0, 0.0), sa);
+    KEEL_TRY(fsamp2(MatRef<c64>(hd_used, mw, nw), MutMatRef<c64>(h.as_mut_ref(), mw, nw), sa));
     for (usize i = 0; i < mw * nw; ++i) {
         out_col_major[i] = h[i] * w_ref[i];
     }

@@ -1,6 +1,7 @@
 #include "keel/image.h"
 
 #include "keel/algo.h"
+#include "keel/arena.h"
 #include "keel/hash_map.h"
 #include "keel/hash_set.h"
 #include "keel/math.h"
@@ -543,8 +544,7 @@ Result<PlanarColormap> colormap_unique(ArrayRef<usize> idx_0based_in, ArrayRef<f
     if (map_g.size() != m || map_b.size() != m || out_idx_0based.size() != n) {
         return ErrorCode::InvalidArgument;
     }
-    Allocator* a = alloc ? alloc : default_allocator();
-    PlanarColormap out{Array<f64>(a), Array<f64>(a), Array<f64>(a)};
+    PlanarColormap out(alloc);
     if (m == 0) {
         if (n == 0) return out;
         return ErrorCode::InvalidArgument;
@@ -556,6 +556,8 @@ Result<PlanarColormap> colormap_unique(ArrayRef<usize> idx_0based_in, ArrayRef<f
         }
     }
 
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     constexpr f64 kTol = 1.0 / 1024.0;
     Array<f64> qr(a);
     Array<f64> qg(a);
@@ -669,8 +671,7 @@ Result<PlanarColormap> greedy_graph_coloring_2d(MatRef<i32> labels, ArrayRef<f64
     if (cmap_g.size() != nc_in || cmap_b.size() != nc_in || nc_in == 0) {
         return ErrorCode::InvalidArgument;
     }
-    Allocator* a = alloc ? alloc : default_allocator();
-    PlanarColormap out{Array<f64>(a), Array<f64>(a), Array<f64>(a)};
+    PlanarColormap out(alloc);
 
     bool tf_zero = false;
     for (usize i = 0; i < total; ++i) {
@@ -689,6 +690,8 @@ Result<PlanarColormap> greedy_graph_coloring_2d(MatRef<i32> labels, ArrayRef<f64
         }
     }
 
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     Array<i32> lab(a);
     lab.resize(total);
     for (usize i = 0; i < total; ++i) {

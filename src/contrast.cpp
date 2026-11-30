@@ -129,10 +129,12 @@ Error gaussian_filter_2d(MatRef<f64> in, f64 sigma, i32 filter_size, bool symmet
         return Error::ok();
     }
 
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
     const i32 half = (filter_size - 1) / 2;
     const f64 cx = as<f64>(filter_size - 1) / 2.0;
     const f64 inv2s2 = 1.0 / (2.0 * sigma * sigma);
-    Array<f64> g(as<usize>(filter_size), 0.0, alloc);
+    Array<f64> g(as<usize>(filter_size), 0.0, sa);
     f64 gsum = 0.0;
     for (i32 i = 0; i < filter_size; ++i) {
         const f64 d = as<f64>(i) - cx;
@@ -145,7 +147,7 @@ Error gaussian_filter_2d(MatRef<f64> in, f64 sigma, i32 filter_size, bool symmet
 
     const i32 ih = as<i32>(height);
     const i32 iw = as<i32>(width);
-    Array<f64> tmp(n, 0.0, alloc);
+    Array<f64> tmp(n, 0.0, sa);
 
     // Pass 1: horizontal (along cols)
     for (i32 c = 0; c < iw; ++c) {
@@ -189,7 +191,8 @@ Error stretchlim_unit(VolRef<f64> unit_planar_vol, i32 nbins, f64 low_tol, f64 h
     if (low_tol < 0.0) low_tol = 0.01;
     if (high_tol > 1.0 || high_tol <= low_tol) high_tol = 0.99;
 
-    Array<usize> hist(as<usize>(nbins), usize{0}, alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Array<usize> hist(as<usize>(nbins), usize{0}, scratch.allocator());
     const f64 nf = as<f64>(plane_len);
 
     for (usize ch = 0; ch < channels; ++ch) {
@@ -248,7 +251,9 @@ Error histeq_unit(ArrayRef<f64> unit_in, i32 nbins, MutArrayRef<f64> unit_out,
     const usize n = unit_in.size();
     if (n == 0) return Error::ok();
 
-    Array<f64> counts(as<usize>(nbins), 0.0, alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+    Array<f64> counts(as<usize>(nbins), 0.0, sa);
     f64 total = 0.0;
     for (usize i = 0; i < n; ++i) {
         const f64 u = unit_in[i];
@@ -261,7 +266,7 @@ Error histeq_unit(ArrayRef<f64> unit_in, i32 nbins, MutArrayRef<f64> unit_out,
         return Error::ok();
     }
 
-    Array<f64> cdf(as<usize>(nbins), 0.0, alloc);
+    Array<f64> cdf(as<usize>(nbins), 0.0, sa);
     f64 acc = 0.0;
     for (i32 i = 0; i < nbins; ++i) {
         acc += counts[as<usize>(i)];
@@ -337,7 +342,9 @@ Error clahe_2d(MatRef<f64> img_mat, const ClaheOptions& opts, MutMatRef<f64> out
     const usize tile_h = hp / as<usize>(num_tiles_r);
     const usize tile_w = wp / as<usize>(num_tiles_c);
 
-    Array<f64> img(hp * wp, 0.0, alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+    Array<f64> img(hp * wp, 0.0, sa);
     for (usize c = 0; c < wp; ++c) {
         const usize sc = mirror_no_edge(c, width);
         for (usize r = 0; r < hp; ++r) {
@@ -361,8 +368,8 @@ Error clahe_2d(MatRef<f64> img_mat, const ClaheOptions& opts, MutMatRef<f64> out
     const f64 min_clip = ceil(num_pix / as<f64>(nbins));
     const f64 clip_count = min_clip + round(clip_limit * (num_pix - min_clip));
 
-    Array<f64> luts(n_tiles * as<usize>(nbins), 0.0, alloc);
-    Array<f64> hist(as<usize>(nbins), 0.0, alloc);
+    Array<f64> luts(n_tiles * as<usize>(nbins), 0.0, sa);
+    Array<f64> hist(as<usize>(nbins), 0.0, sa);
 
     for (i32 tr = 0; tr < num_tiles_r; ++tr) {
         for (i32 tc = 0; tc < num_tiles_c; ++tc) {
@@ -390,7 +397,7 @@ Error clahe_2d(MatRef<f64> img_mat, const ClaheOptions& opts, MutMatRef<f64> out
                (as<usize>(tr) * as<usize>(num_tiles_c) + as<usize>(tc)) * as<usize>(nbins);
     };
 
-    Array<f64> out_pad(hp * wp, 0.0, alloc);
+    Array<f64> out_pad(hp * wp, 0.0, sa);
     usize reg_row0 = 0;
     for (i32 kr = 0; kr <= num_tiles_r; ++kr) {
         usize reg_h = 0;
@@ -605,10 +612,12 @@ Result<f64> multithresh_otsu(ArrayRef<f64> data, i32 num_levels, bool integer_sc
             const f64 s = m_pre[hi + 1] - m_pre[lo];
             return s * s / w;
         };
+        ArenaTemp scratch = keel::get_scratch(alloc);
+        Allocator* sa = scratch.allocator();
         const i32 K = num_levels + 1;
         const f64 neg = -Limits<f64>::infinity();
-        Array<f64> dp(as<usize>(K + 1) * kBins, neg, alloc);
-        Array<i32> back(as<usize>(K + 1) * kBins, i32{-1}, alloc);
+        Array<f64> dp(as<usize>(K + 1) * kBins, neg, sa);
+        Array<i32> back(as<usize>(K + 1) * kBins, i32{-1}, sa);
         for (i32 t = 0; t < kBins; ++t) dp[as<usize>(kBins + t)] = seg_score(0, t);
         for (i32 k = 2; k <= K; ++k) {
             for (i32 t = k - 1; t < kBins; ++t) {
@@ -670,7 +679,9 @@ Error imhistmatch_unit(ArrayRef<f64> in_unit, ArrayRef<f64> ref_unit, i32 npts, 
         return Error::ok();
     }
 
-    Array<f64> hgram(as<usize>(nbins), 0.0, alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+    Array<f64> hgram(as<usize>(nbins), 0.0, sa);
     for (usize i = 0; i < nr; ++i) {
         hgram[as<usize>(level_of_unit(ref_unit[i], nbins))] += 1.0;
     }
@@ -681,7 +692,7 @@ Error imhistmatch_unit(ArrayRef<f64> in_unit, ArrayRef<f64> ref_unit, i32 npts, 
     f64 sum_h = 0.0;
     for (i32 b = 0; b < nbins; ++b) sum_h += hgram[as<usize>(b)];
     const f64 scale = (sum_h > 0.0) ? (as<f64>(ni) / sum_h) : 0.0;
-    Array<f64> cumd(as<usize>(nbins), 0.0, alloc);
+    Array<f64> cumd(as<usize>(nbins), 0.0, sa);
     {
         f64 acc = 0.0;
         for (i32 b = 0; b < nbins; ++b) {
@@ -690,11 +701,11 @@ Error imhistmatch_unit(ArrayRef<f64> in_unit, ArrayRef<f64> ref_unit, i32 npts, 
         }
     }
 
-    Array<f64> nn(as<usize>(npts), 0.0, alloc);
+    Array<f64> nn(as<usize>(npts), 0.0, sa);
     for (usize i = 0; i < ni; ++i) {
         nn[as<usize>(level_of_unit(in_unit[i], npts))] += 1.0;
     }
-    Array<f64> cum(as<usize>(npts), 0.0, alloc);
+    Array<f64> cum(as<usize>(npts), 0.0, sa);
     {
         f64 acc = 0.0;
         for (i32 j = 0; j < npts; ++j) {
@@ -705,7 +716,7 @@ Error imhistmatch_unit(ArrayRef<f64> in_unit, ArrayRef<f64> ref_unit, i32 npts, 
 
     const f64 clamp_thr = -as<f64>(ni) * sqrt(Limits<f64>::kEpsilon);
     const f64 denom = (nbins > 1) ? as<f64>(nbins - 1) : 1.0;
-    Array<f64> T(as<usize>(npts), 0.0, alloc);
+    Array<f64> T(as<usize>(npts), 0.0, sa);
     for (i32 j = 0; j < npts; ++j) {
         const f64 tol = (j == 0 || j == npts - 1) ? 0.0 : (nn[as<usize>(j)] * 0.5);
         const f64 base = tol - cum[as<usize>(j)];

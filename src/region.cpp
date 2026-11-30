@@ -386,7 +386,8 @@ Result<i32> bwlabel_2d(MatRef<u8> bw, i32 conn, MutMatRef<i32> out_labels, Alloc
     i32* labels_col_major = out_labels.data();
     fill(labels_col_major, labels_col_major + total, i32{0});
 
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     Array<i32> parent(a);
     parent.reserve(64);
     parent.push_back(0);
@@ -496,7 +497,8 @@ Result<i32> bwlabel_3d(VolRef<u8> vol, i32 conn, MutVolRef<i32> out_labels, Allo
     const i32 max_dist =
         (depth > 1) ? ((conn == 6) ? 1 : (conn == 18 ? 2 : 3)) : ((conn == 4) ? 1 : 2);
 
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     Array<i32> parent(a);
     parent.push_back(0);
     Array<i32> sz(a);
@@ -638,7 +640,8 @@ Error bwareaopen_2d(MatRef<u8> bw, i32 min_area, i32 conn, MutMatRef<u8> out, Al
     if (min_area < 1) {
         min_area = 1;
     }
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     Array<i32> labels(a);
     labels.resize(total);
     KEEL_TRY_ASSIGN(const i32 num_k,
@@ -668,7 +671,8 @@ Error bwareafilt_2d(MatRef<u8> bw, f64 lo, f64 hi, usize n_keep, bool keep_large
     }
     u8* out_col_major = out.data();
     fill(out_col_major, out_col_major + total, u8{0});
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     Array<i32> labels(a);
     labels.resize(total);
     KEEL_TRY_ASSIGN(const i32 num_k,
@@ -808,7 +812,8 @@ Error bwdist_euclidean_2d(MatRef<u8> bw, MutMatRef<f64> out_dist, Allocator* all
     }
     const u8* bw_col_major = bw.data();
     f64* out_dist_col_major = out_dist.data();
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     const f64 inf = Limits<f64>::infinity();
     const usize max_dim = max(height, width);
     Array<f64> g(a);
@@ -861,8 +866,9 @@ Result<BoundariesResult> bwboundaries_2d(MatRef<u8> bw, i32 conn, MutMatRef<i32>
     if (conn != 4) {
         conn = 8;
     }
-    Allocator* a = alloc ? alloc : default_allocator();
-    BoundariesResult res{0, Array<BoundaryPoint>(a), Array<usize>(a)};
+    BoundariesResult res(alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     KEEL_TRY_ASSIGN(const i32 num_labels_out, bwlabel_2d(bw, conn, out_labels, a));
     res.num_labels = num_labels_out;
     res.offsets.push_back(0);
@@ -1134,7 +1140,7 @@ Result<Array<RegionProps2D>> region_props_2d(MatRef<i32> labels, i32 num_labels,
         if (need_perim && p.area > 0 && first_r[idx] >= 0) {
             KEEL_TRY_ASSIGN(
                 p.perimeter,
-                region_perimeter_2d(labels, as<i32>(idx + 1), first_r[idx], first_c[idx], alloc));
+                region_perimeter_2d(labels, as<i32>(idx + 1), first_r[idx], first_c[idx], a));
         }
         if (need_moments && n > 0.0) {
             const f64 xbar = p.centroid_x;
@@ -1190,8 +1196,10 @@ Error region_component_attrs(ArrayRef<i32> pixel_rows, ArrayRef<i32> pixel_cols,
         return Error{ErrorCode::InvalidArgument, 0};
     }
     const f64* marker_col_major = marker.data();
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
     for (usize k = 0; k < num_comps; ++k) {
+        ArenaTemp comp_scratch = scratch.arena().begin_temp();
+        Allocator* a = comp_scratch.allocator();
         const usize beg = comp_offsets[k];
         const usize end = comp_offsets[k + 1];
         if (beg > end || end > pixel_rows.size()) {

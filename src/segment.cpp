@@ -61,8 +61,7 @@ Result<Array<i32>> reducepoly_impl(ArrayRef<T> xs, ArrayRef<T> ys, f64 tolerance
     if (xs.size() != ys.size() || !is_finite(tolerance) || !(tolerance >= 0.0 && tolerance <= 1.0)) {
         return ErrorCode::InvalidArgument;
     }
-    Allocator* a = alloc ? alloc : default_allocator();
-    Array<i32> out_kept_indices(a);
+    Array<i32> out_kept_indices(alloc);
     const usize n = xs.size();
     if (n == 0) {
         return out_kept_indices;
@@ -88,6 +87,8 @@ Result<Array<i32>> reducepoly_impl(ArrayRef<T> xs, ArrayRef<T> ys, f64 tolerance
     const T tol_eff = as<T>((tolerance == 0.0) ? kEps : tolerance) * scaling;
 
     // Iterative Ramer-Douglas-Peucker to avoid deep recursion stack overflow.
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     Array<u8> keep(n, u8{0}, a);
     keep[0] = 1;
     keep[n - 1] = 1;
@@ -244,7 +245,8 @@ Error grayconnected_2d(MatRef<f64> img, i32 seed_row, i32 seed_col, f64 tol, Mut
         return Error{ErrorCode::InvalidArgument, 0};
     }
 
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     const f64* img_col_major = img.data();
     const usize seed_idx = as<usize>(seed_col) * height + as<usize>(seed_row);
     const f64 seed_val = img_col_major[seed_idx];
@@ -344,7 +346,8 @@ Error gradientweight_2d(MatRef<f64> img, f64 sigma_x, f64 sigma_y, f64 rolloff_f
         return Error::ok();
     }
 
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     auto build_dog = [&](f64 sigma, i32 norm_count) -> Array<f64> {
         const i32 r = as<i32>(ceil(2.0 * sigma));
         const usize len = as<usize>(2 * r + 1);
@@ -421,9 +424,10 @@ Error regionfill_2d(MatRef<f64> img, MatRef<u8> mask, MutMatRef<f64> out, Alloca
     const f64* img_col_major = img.data();
     const u8* mask_col_major = mask.data();
     f64* out_col_major = out.data();
-    copy_n(out_col_major, img_col_major, total);
+    copy_n(img_col_major, total, out_col_major);
 
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     auto lin = [&](usize r, usize c) noexcept -> usize { return c * height + r; };
 
     Array<i32> idx_of(a);
@@ -552,7 +556,8 @@ Error poly2mask_2d(ArrayRef<f64> vx_in, ArrayRef<f64> vy_in, MutMatRef<u8> out_b
         return Error::ok();
     }
 
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     Array<f64> vx(a);
     Array<f64> vy(a);
     vx.reserve(nx + 1);
@@ -618,7 +623,8 @@ Error graydist_2d(MatRef<f64> img, ArrayRef<usize> seed_indices_0based, Geodesic
         return Error::ok();
     }
 
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     struct Node {
         f64 dist;
         usize idx;
@@ -681,7 +687,8 @@ Error bwdistgeodesic_2d(MatRef<u8> bw, ArrayRef<usize> seed_indices_0based, Geod
         return Error::ok();
     }
 
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     struct Node {
         f64 dist;
         usize idx;

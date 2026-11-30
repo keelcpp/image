@@ -3,6 +3,7 @@
 #include "keel/array.h"
 #include "keel/complex.h"
 #include "keel/core.h"
+#include "keel/error.h"
 #include "keel/md_ref.h"
 #include "keel/memory.h"
 #include "keel/ref.h"

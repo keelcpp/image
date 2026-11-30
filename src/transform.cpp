@@ -343,7 +343,8 @@ Error phantom_from_ellipses(MatRef<f64> ellipses_nx6, MutMatRef<f64> out_nxn, Al
     const f64* ellipses_col_major = ellipses_nx6.data();
     MutArrayRef<f64> out_col_major(out_nxn.data(), out_nxn.size());
     fill(out_col_major.begin(), out_col_major.end(), 0.0);
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     Array<f64> xvals(a);
     xvals.resize(n);
     if (n == 1) {
@@ -397,7 +398,8 @@ Error checkerboard(usize side, usize tiles_y, usize tiles_x, MutMatRef<f64> out,
         return Error{ErrorCode::InvalidArgument, 0};
     }
     f64* out_col_major = out.data();
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     const usize s2 = 2 * side;
     Array<f64> x(a);
     x.resize(s2);

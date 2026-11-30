@@ -1,5 +1,6 @@
 #include "keel/image.h"
 
+#include "keel/arena.h"
 #include "keel/math.h"
 
 namespace keel::image {
@@ -178,9 +179,12 @@ Error resize_2d(VolRef<f64> in, const Resize2DOptions& opts, MutVolRef<f64> out,
         return Error{ErrorCode::InvalidArgument, 0};
     }
 
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+
     ArrayRef<f64> in_col_major(in.data(), in.size());
     MutArrayRef<f64> out_col_major(out.data(), out.size());
-    Array<f64> src_copy(alloc);
+    Array<f64> src_copy(sa);
     ArrayRef<f64> src = in_col_major;
     if (out_col_major.data() == in_col_major.data()) {
         src_copy.resize(in_col_major.size());
@@ -217,12 +221,12 @@ Error resize_2d(VolRef<f64> in, const Resize2DOptions& opts, MutVolRef<f64> out,
     KernelFn fn = nullptr;
     f64 kw = 0.0;
     resolve_kernel(kernel, fn, kw);
-    const ContribTable cy = build_contrib_table(out_h, scale_y, fn, kw, antialias, alloc);
-    const ContribTable cx = build_contrib_table(out_w, scale_x, fn, kw, antialias, alloc);
+    const ContribTable cy = build_contrib_table(out_h, scale_y, fn, kw, antialias, sa);
+    const ContribTable cx = build_contrib_table(out_w, scale_x, fn, kw, antialias, sa);
 
     const i32 ih = as<i32>(in_h);
     const i32 iw = as<i32>(in_w);
-    Array<f64> tmp(out_h * in_w, 0.0, alloc);
+    Array<f64> tmp(out_h * in_w, 0.0, sa);
     for (usize c = 0; c < channels; ++c) {
         const usize in_off = c * in_h * in_w;
         const usize out_off = c * out_h * out_w;
@@ -274,9 +278,12 @@ Error resize_3d(VolRef<f64> in, const Resize3DOptions& opts, MutVolRef<f64> out,
         return Error{ErrorCode::InvalidArgument, 0};
     }
 
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+
     ArrayRef<f64> in_col_major(in.data(), in.size());
     MutArrayRef<f64> out_col_major(out.data(), out.size());
-    Array<f64> src_copy(alloc);
+    Array<f64> src_copy(sa);
     ArrayRef<f64> src = in_col_major;
     if (out_col_major.data() == in_col_major.data()) {
         src_copy.resize(in_col_major.size());
@@ -313,11 +320,11 @@ Error resize_3d(VolRef<f64> in, const Resize3DOptions& opts, MutVolRef<f64> out,
     KernelFn fn = nullptr;
     f64 kw = 0.0;
     resolve_kernel(kernel, fn, kw);
-    const ContribTable cy = build_contrib_table(out_r, scale_y, fn, kw, antialias, alloc);
-    const ContribTable cx = build_contrib_table(out_c, scale_x, fn, kw, antialias, alloc);
-    const ContribTable cz = build_contrib_table(out_d, scale_z, fn, kw, antialias, alloc);
+    const ContribTable cy = build_contrib_table(out_r, scale_y, fn, kw, antialias, sa);
+    const ContribTable cx = build_contrib_table(out_c, scale_x, fn, kw, antialias, sa);
+    const ContribTable cz = build_contrib_table(out_d, scale_z, fn, kw, antialias, sa);
 
-    Array<f64> tmp1(out_r * in_c * in_d, 0.0, alloc);
+    Array<f64> tmp1(out_r * in_c * in_d, 0.0, sa);
     for (usize z = 0; z < in_d; ++z) {
         for (usize x = 0; x < in_c; ++x) {
             for (usize y = 0; y < out_r; ++y) {
@@ -333,7 +340,7 @@ Error resize_3d(VolRef<f64> in, const Resize3DOptions& opts, MutVolRef<f64> out,
         }
     }
 
-    Array<f64> tmp2(out_r * out_c * in_d, 0.0, alloc);
+    Array<f64> tmp2(out_r * out_c * in_d, 0.0, sa);
     for (usize z = 0; z < in_d; ++z) {
         for (usize x = 0; x < out_c; ++x) {
             const i32 first = cx.first_idx[x];
@@ -566,9 +573,10 @@ Error pyramid_reduce_2d(VolRef<f64> in, MutVolRef<f64> out, Allocator* alloc) {
     const ArrayRef<f64> in_col_major(in.data(), in.size());
     MutArrayRef<f64> out_col_major(out.data(), out.size());
 
+    ArenaTemp scratch = keel::get_scratch(alloc);
     const i32 ih = as<i32>(h);
     const i32 iw = as<i32>(w);
-    Array<f64> tmp(h * w, 0.0, alloc);
+    Array<f64> tmp(h * w, 0.0, scratch.allocator());
     for (usize c = 0; c < channels; ++c) {
         const usize in_off = c * h * w;
         const usize out_off = c * out_h * out_w;
@@ -612,10 +620,12 @@ Error pyramid_expand_2d(VolRef<f64> in, MutVolRef<f64> out, Allocator* alloc) {
     const ArrayRef<f64> in_col_major(in.data(), in.size());
     MutArrayRef<f64> out_col_major(out.data(), out.size());
 
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
     const i32 oh = as<i32>(out_h);
     const i32 ow = as<i32>(out_w);
-    Array<f64> stuffed(out_h * out_w, 0.0, alloc);
-    Array<f64> tmp(out_h * out_w, 0.0, alloc);
+    Array<f64> stuffed(out_h * out_w, 0.0, sa);
+    Array<f64> tmp(out_h * out_w, 0.0, sa);
     for (usize c = 0; c < channels; ++c) {
         const usize in_off = c * h * w;
         const usize out_off = c * out_h * out_w;

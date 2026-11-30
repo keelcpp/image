@@ -318,7 +318,8 @@ Error box_filter_2d_replicate(MatRef<f64> in, i32 filter_size, MutMatRef<f64> ou
     const usize hs = as<usize>(hp + 1);
     const usize ws = as<usize>(wp + 1);
 
-    Array<f64> sat(hs * ws, 0.0, alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Array<f64> sat(hs * ws, 0.0, scratch.allocator());
     auto at = [&](usize r, usize c) noexcept -> f64& { return sat[c * hs + r]; };
 
     for (i32 cp = 0; cp < wp; ++cp) {
@@ -455,7 +456,10 @@ Error dehaze(VolRef<f32> in_planar, const DehazeOptionsF32& opts, MutVolRef<f32>
     const f32* in_planar_col_major = in_planar.data();
     MutArrayRef<f32> out_planar_col_major(out_planar.data(), out_planar.size());
 
-    Array<f32> img(npix * channels, 0.0f, alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+
+    Array<f32> img(npix * channels, 0.0f, sa);
     for (usize i = 0; i < npix * channels; ++i) {
         const f32 v = in_planar_col_major[i];
         img[i] = is_nan(as<f64>(v)) ? 0.0f : clamp(v, 0.0f, 1.0f);
@@ -470,32 +474,32 @@ Error dehaze(VolRef<f32> in_planar, const DehazeOptionsF32& opts, MutVolRef<f32>
     i32 patch_size = as<i32>(ceil(as<f64>(min(height, width)) / 400.0 * 15.0));
     if (patch_size < 1) patch_size = 1;
 
-    Array<f32> tmap(npix, 0.0f, alloc);
+    Array<f32> tmap(npix, 0.0f, sa);
     f64 omega = 0.9;
 
     if (opts.method == DehazeMethod::SimpleDcp) {
-        if (!has_atm) simpledcp_atm_light(img.as_ref(), height, width, channels, atm, alloc);
-        Array<f32> mp(npix, 0.0f, alloc);
+        if (!has_atm) simpledcp_atm_light(img.as_ref(), height, width, channels, atm, sa);
+        Array<f32> mp(npix, 0.0f, sa);
         min_across_planes(img.as_ref(), npix, channels, mp.as_mut_ref());
-        Array<f64> t_in(npix, 0.0, alloc);
-        Array<f64> t_out(npix, 0.0, alloc);
+        Array<f64> t_in(npix, 0.0, sa);
+        Array<f64> t_out(npix, 0.0, sa);
         for (usize i = 0; i < npix; ++i) t_in[i] = as<f64>(1.0f - mp[i]);
         const MatRef<f64> t_in_m(t_in.as_ref(), height, width);
         KEEL_TRY(guided_filter_gray(t_in_m, t_in_m, 5, 0.01,
-                                    MutMatRef<f64>(t_out.as_mut_ref(), height, width), alloc));
+                                    MutMatRef<f64>(t_out.as_mut_ref(), height, width), sa));
         for (usize i = 0; i < npix; ++i) {
             tmap[i] = clamp(as<f32>(t_out[i]), 0.0f, 1.0f);
         }
         omega = 0.9;
     } else {
-        Array<f32> dc_base(npix, 0.0f, alloc);
-        Array<f32> dark(npix, 0.0f, alloc);
+        Array<f32> dc_base(npix, 0.0f, sa);
+        Array<f32> dark(npix, 0.0f, sa);
         min_across_planes(img.as_ref(), npix, channels, dc_base.as_mut_ref());
         morph_square_f32<true>(dc_base.as_ref(), height, width, patch_size, dark.as_mut_ref(),
-                               alloc);
-        if (!has_atm) approxdcp_atm_light(img.as_ref(), dark.as_ref(), npix, channels, atm, alloc);
+                               sa);
+        if (!has_atm) approxdcp_atm_light(img.as_ref(), dark.as_ref(), npix, channels, atm, sa);
 
-        Array<f32> norm_i(npix, 0.0f, alloc);
+        Array<f32> norm_i(npix, 0.0f, sa);
         for (usize i = 0; i < npix; ++i) {
             f32 m = Limits<f32>::infinity();
             for (usize p = 0; p < channels; ++p) {
@@ -505,16 +509,16 @@ Error dehaze(VolRef<f32> in_planar, const DehazeOptionsF32& opts, MutVolRef<f32>
             }
             norm_i[i] = m;
         }
-        Array<f32> eroded(npix, 0.0f, alloc);
-        Array<f32> opened(npix, 0.0f, alloc);
+        Array<f32> eroded(npix, 0.0f, sa);
+        Array<f32> opened(npix, 0.0f, sa);
         morph_square_f32<true>(norm_i.as_ref(), height, width, patch_size, eroded.as_mut_ref(),
-                               alloc);
+                               sa);
         morph_square_f32<false>(eroded.as_ref(), height, width, patch_size, opened.as_mut_ref(),
-                                alloc);
+                                sa);
 
-        Array<f64> t_in(npix, 0.0, alloc);
-        Array<f64> guide(npix, 0.0, alloc);
-        Array<f64> t_out(npix, 0.0, alloc);
+        Array<f64> t_in(npix, 0.0, sa);
+        Array<f64> guide(npix, 0.0, sa);
+        Array<f64> t_out(npix, 0.0, sa);
         for (usize i = 0; i < npix; ++i) {
             t_in[i] = as<f64>(1.0f - opened[i]);
             if (channels == 3) {
@@ -529,14 +533,14 @@ Error dehaze(VolRef<f32> in_planar, const DehazeOptionsF32& opts, MutVolRef<f32>
         const i32 nhood = 2 * radius + 1;
         KEEL_TRY(guided_filter_gray(MatRef<f64>(t_in.as_ref(), height, width),
                                     MatRef<f64>(guide.as_ref(), height, width), nhood, 1e-4,
-                                    MutMatRef<f64>(t_out.as_mut_ref(), height, width), alloc));
+                                    MutMatRef<f64>(t_out.as_mut_ref(), height, width), sa));
         for (usize i = 0; i < npix; ++i) {
             tmap[i] = clamp(as<f32>(t_out[i]), 0.0f, 1.0f);
         }
         omega = 0.95;
     }
 
-    Array<f32> thick(npix, 0.0f, alloc);
+    Array<f32> thick(npix, 0.0f, sa);
     for (usize i = 0; i < npix; ++i) {
         const f32 tv = 1.0f - tmap[i];
         thick[i] = tv;
@@ -563,7 +567,7 @@ Error dehaze(VolRef<f32> in_planar, const DehazeOptionsF32& opts, MutVolRef<f32>
     }
 
     if (opts.contrast == DehazeContrast::Global) {
-        global_stretching_inplace(out_planar_col_major, npix, channels, alloc);
+        global_stretching_inplace(out_planar_col_major, npix, channels, sa);
     } else if (opts.contrast == DehazeContrast::Boost) {
         const f32 fboost = (opts.boost_amount > 0.0f) ? opts.boost_amount : 0.1f;
         for (usize i = 0; i < npix; ++i) {
@@ -599,10 +603,13 @@ Error dehaze(VolRef<f64> in_planar, const DehazeOptions& opts, MutVolRef<f64> ou
         return Error{ErrorCode::InvalidArgument, 0};
     }
 
-    Array<f32> in32(in_planar.size(), 0.0f, alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+
+    Array<f32> in32(in_planar.size(), 0.0f, sa);
     for (usize i = 0; i < in_planar.size(); ++i) in32[i] = as<f32>(in_planar.data()[i]);
 
-    Array<f32> atm_ov32(alloc);
+    Array<f32> atm_ov32(sa);
     if (!opts.atm_override.empty()) {
         atm_ov32.resize(opts.atm_override.size(), 0.0f);
         for (usize i = 0; i < opts.atm_override.size(); ++i) {
@@ -620,8 +627,8 @@ Error dehaze(VolRef<f64> in_planar, const DehazeOptions& opts, MutVolRef<f64> ou
     opts32.contrast = opts.contrast;
     opts32.boost_amount = as<f32>(opts.boost_amount);
 
-    Array<f32> out32(out_planar.size(), 0.0f, alloc);
-    Array<f32> thick32(out_thickness.empty() ? 0u : (h * w), 0.0f, alloc);
+    Array<f32> out32(out_planar.size(), 0.0f, sa);
+    Array<f32> thick32(out_thickness.empty() ? 0u : (h * w), 0.0f, sa);
     f32 atm32[3] = {0.0f, 0.0f, 0.0f};
     MutMatRef<f32> thick_ref = out_thickness.empty()
                                    ? MutMatRef<f32>{}
@@ -630,7 +637,7 @@ Error dehaze(VolRef<f64> in_planar, const DehazeOptions& opts, MutVolRef<f64> ou
         out_atm.empty() ? MutArrayRef<f32>{} : MutArrayRef<f32>(atm32, ch);
 
     KEEL_TRY(dehaze(VolRef<f32>(in32.as_ref(), h, w, ch), opts32,
-                    MutVolRef<f32>(out32.as_mut_ref(), h, w, ch), thick_ref, atm_ref, alloc));
+                    MutVolRef<f32>(out32.as_mut_ref(), h, w, ch), thick_ref, atm_ref, sa));
 
     for (usize i = 0; i < out_planar.size(); ++i) out_planar.data()[i] = as<f64>(out32[i]);
     if (!out_thickness.empty()) {

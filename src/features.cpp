@@ -1,6 +1,7 @@
 #include "keel/image.h"
 
 #include "keel/algo.h"
+#include "keel/arena.h"
 #include "keel/math.h"
 #include "keel/static_array.h"
 
@@ -455,7 +456,8 @@ Error edge_2d(MatRef<f64> img, EdgeMethod method, f64 thresh, MutMatRef<u8> out,
     if (img.empty() || out.rows() != height || out.cols() != width) {
         return Error{ErrorCode::InvalidArgument, 0};
     }
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     if (method == EdgeMethod::Canny) {
         return canny_edge_2d(img, thresh, out, a);
     }
@@ -553,7 +555,8 @@ Error cornermetric_2d(MatRef<f64> unit_img, CornerMethod method, f64 sensitivity
     const usize half_lc = lc / 2;
     const usize removed = half_lc - 1;
 
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     Array<f64> dx(a);
     dx.resize(total);
     Array<f64> dy(a);
@@ -650,8 +653,7 @@ Result<Array<BoundaryPoint>> corner_peaks_2d(MatRef<f64> metric, i32 max_n, f64 
         !(quality_level >= 0.0 && quality_level <= 1.0)) {
         return ErrorCode::InvalidArgument;
     }
-    Allocator* a = alloc ? alloc : default_allocator();
-    Array<BoundaryPoint> out_peaks(a);
+    Array<BoundaryPoint> out_peaks(alloc);
     const f64* metric_col_major = metric.data();
     f64 mx = -Limits<f64>::infinity();
     for (usize i = 0; i < total; ++i) {
@@ -666,6 +668,8 @@ Result<Array<BoundaryPoint>> corner_peaks_2d(MatRef<f64> metric, i32 max_n, f64 
     const f64 thr = quality_level * mx;
     auto at = [&](usize r, usize c) noexcept -> f64 { return metric_col_major[c * height + r]; };
 
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     Array<u8> is_max(a);
     is_max.assign(total, u8{0});
     for (usize c = 0; c < width; ++c) {
@@ -781,8 +785,9 @@ Result<HoughResult> hough_2d(MatRef<u8> bw, f64 rho_res, ArrayRef<f64> theta_deg
     const usize q = (d_diag == 0.0) ? 0 : as<usize>(ceil(d_diag / rho_res));
     const usize nrho = 2 * q + 1;
 
-    Allocator* a = alloc ? alloc : default_allocator();
-    HoughResult res{nrho, ntheta, Array<f64>(a), Array<f64>(a)};
+    HoughResult res(alloc);
+    res.num_rho = nrho;
+    res.num_theta = ntheta;
     res.rho.resize(nrho);
     if (nrho == 1) {
         res.rho[0] = 0.0;
@@ -793,6 +798,8 @@ Result<HoughResult> hough_2d(MatRef<u8> bw, f64 rho_res, ArrayRef<f64> theta_deg
         }
     }
 
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     constexpr f64 kDeg2Rad = kPi / 180.0;
     Array<f64> cos_t(a);
     cos_t.resize(ntheta);
@@ -834,8 +841,7 @@ Result<Array<BoundaryPoint>> houghpeaks_2d(MatRef<f64> h_acc, usize num_peaks, f
     if (h_acc.empty()) {
         return ErrorCode::InvalidArgument;
     }
-    Allocator* a = alloc ? alloc : default_allocator();
-    Array<BoundaryPoint> out_peaks(a);
+    Array<BoundaryPoint> out_peaks(alloc);
     if (num_peaks == 0) {
         return out_peaks;
     }
@@ -877,9 +883,10 @@ Result<Array<BoundaryPoint>> houghpeaks_2d(MatRef<f64> h_acc, usize num_peaks, f
         is_antisym = abs(-90.0 + as<f64>(nhood_theta)) <= 89.0;
     }
 
-    Array<f64> hwork(a);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Array<f64> hwork(scratch.allocator());
     hwork.resize(total);
-    copy_n(hwork.data(), h_col_major, total);
+    copy_n(h_col_major, total, hwork.data());
 
     const i64 half_r = as<i64>(nhood_rho / 2);
     const i64 half_t = as<i64>(nhood_theta / 2);
@@ -950,10 +957,11 @@ Result<Array<HoughLine>> houghlines_2d(MatRef<u8> bw, ArrayRef<f64> theta_deg, A
         return ErrorCode::InvalidArgument;
     }
 
-    Allocator* a = alloc ? alloc : default_allocator();
-    Array<HoughLine> out_lines(a);
+    Array<HoughLine> out_lines(alloc);
     const u8* bw_col_major = bw.data();
 
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     Array<f64> px(a);
     Array<f64> py(a);
     px.reserve(height * width / 16 + 4);
@@ -1089,8 +1097,7 @@ Result<Array<CircleDetection>> imfindcircles_2d(MatRef<f64> gray, f64 rmin, f64 
         opts.sensitivity > 1.0 || is_nan(opts.edge_threshold) || opts.edge_threshold > 1.0) {
         return ErrorCode::InvalidArgument;
     }
-    Allocator* a = alloc ? alloc : default_allocator();
-    Array<CircleDetection> out_circles(a);
+    Array<CircleDetection> out_circles(alloc);
     const f64* gray_col_major = gray.data();
 
     // Flat image check.
@@ -1104,6 +1111,9 @@ Result<Array<CircleDetection>> imfindcircles_2d(MatRef<f64> gray, f64 rmin, f64 
     if (is_flat) {
         return out_circles;
     }
+
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
 
     // Sobel gradient (convolved with replicate padding, matching chaccum).
     static constexpr f64 kHx[9] = {-1, -2, -1, 0, 0, 0, 1, 2, 1};
@@ -1280,7 +1290,7 @@ Result<Array<CircleDetection>> imfindcircles_2d(MatRef<f64> gray, f64 rmin, f64 
             }
         }
     } else {
-        copy_n(hd_in.data(), accum_abs.data(), total);
+        copy_n(accum_abs.data(), total, hd_in.data());
     }
 
     const f64 accum_thresh = 1.0 - opts.sensitivity;

@@ -1,6 +1,7 @@
 #include "keel/image.h"
 
 #include "keel/algo.h"
+#include "keel/arena.h"
 #include "keel/math.h"
 
 namespace keel::image {
@@ -102,9 +103,10 @@ Result<Color3> illumwhite_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64>
         return ErrorCode::InvalidArgument;
     }
 
+    ArenaTemp scratch = keel::get_scratch(alloc);
     ArrayRef<f64> chans[3] = {r, g, b};
     f64 res[3] = {0.0, 0.0, 0.0};
-    Array<f64> plane(alloc);
+    Array<f64> plane(scratch.allocator());
     for (usize c = 0; c < 3; ++c) {
         collect_masked_channel(chans[c], mask, plane);
         if (plane.empty()) return ErrorCode::InvalidArgument;
@@ -130,9 +132,10 @@ Result<Color3> illumgray_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> 
     }
     if (!(norm_exp > 0.0)) return ErrorCode::InvalidArgument;
 
+    ArenaTemp scratch = keel::get_scratch(alloc);
     ArrayRef<f64> chans[3] = {r, g, b};
     f64 res[3] = {0.0, 0.0, 0.0};
-    Array<f64> plane(alloc);
+    Array<f64> plane(scratch.allocator());
     for (usize c = 0; c < 3; ++c) {
         collect_masked_channel(chans[c], mask, plane);
         if (plane.empty()) return ErrorCode::InvalidArgument;
@@ -169,7 +172,9 @@ Result<Color3> illumpca_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b
         return ErrorCode::InvalidArgument;
     }
 
-    Array<f64> rows(alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+    Array<f64> rows(sa);
     rows.reserve(3 * n);
     if (mask.empty()) {
         for (usize i = 0; i < n; ++i) {
@@ -202,8 +207,8 @@ Result<Color3> illumpca_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b
     const f64 norm_a0_sq = a0[0] * a0[0] + a0[1] * a0[1] + a0[2] * a0[2];
     if (!is_finite(norm_a0_sq)) return ErrorCode::InvalidArgument;
 
-    Array<usize> idx(m, usize{0}, alloc);
-    Array<f64> proj(m, 0.0, alloc);
+    Array<usize> idx(m, usize{0}, sa);
+    Array<f64> proj(m, 0.0, sa);
     if (norm_a0_sq > 0.0) {
         for (usize k = 0; k < m; ++k) {
             proj[k] = (rows[3 * k + 0] * a0[0] + rows[3 * k + 1] * a0[1] +
@@ -219,7 +224,7 @@ Result<Color3> illumpca_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b
     }
     keel::sort(idx, [&](usize lhs, usize rhs) noexcept { return proj[lhs] < proj[rhs]; });
 
-    Array<f64> selected(alloc);
+    Array<f64> selected(sa);
     if (percentage >= 50.0 || m == 1) {
         selected.reserve(3 * m);
         for (usize k = 0; k < m; ++k) {
