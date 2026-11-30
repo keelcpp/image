@@ -80,12 +80,6 @@ inline i32 sym_idx(i32 i, i32 n) noexcept {
     return mirror_idx(i, n);
 }
 
-inline bool mul3_overflows(usize a, usize b, usize c) noexcept {
-    if (a == 0 || b == 0 || c == 0) return false;
-    if (a > Limits<usize>::kMax / b) return true;
-    return (a * b) > Limits<usize>::kMax / c;
-}
-
 struct ContribTable {
     usize taps = 0;
     Array<i32> first_idx;
