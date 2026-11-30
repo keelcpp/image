@@ -1409,14 +1409,14 @@ Error ordfilt2_2d(MatRef<f64> img, i32 nth, MatRef<u8> domain, ArrayRef<f64> add
         }
         return Error::ok();
     }
-    if (nth < 1 || nth > m) {
+    if (nth < 0 || nth >= m) {
         return Error{ErrorCode::InvalidArgument, 0};
     }
 
     const i32 h = as<i32>(height);
     const i32 w = as<i32>(width);
     Array<f64> nb(as<usize>(m), 0.0, scratch.allocator());
-    const usize target = as<usize>(nth - 1);
+    const usize target = as<usize>(nth);
 
     for (i32 c = 0; c < w; ++c) {
         for (i32 r = 0; r < h; ++r) {
@@ -2041,12 +2041,12 @@ Error imgaborfilt_2d(MatRef<f64> img, f64 wavelength, f64 orientation_deg, f64 s
     }
 
     const usize dims[2] = {mp, np};
-    const fft::FftBatchLayout lay0 =
-        fft::FftBatchLayout::from_col_major(ArrayRef<usize>(dims, 2), 0);
-    const fft::FftBatchLayout lay1 =
-        fft::FftBatchLayout::from_col_major(ArrayRef<usize>(dims, 2), 1);
-    fft::fft_batch(buf0.as_ref(), buf1.as_mut_ref(), lay0);
-    fft::fft_batch(buf1.as_ref(), buf0.as_mut_ref(), lay1);
+    KEEL_TRY_ASSIGN(const fft::FftBatchLayout lay0,
+                    fft::FftBatchLayout::from_col_major(ArrayRef<usize>(dims, 2), 0));
+    KEEL_TRY_ASSIGN(const fft::FftBatchLayout lay1,
+                    fft::FftBatchLayout::from_col_major(ArrayRef<usize>(dims, 2), 1));
+    KEEL_TRY(fft::fft_batch(buf0.as_ref(), lay0, buf1.as_mut_ref(), scratch.allocator()));
+    KEEL_TRY(fft::fft_batch(buf1.as_ref(), lay1, buf0.as_mut_ref(), scratch.allocator()));
 
     auto build_freq = [&](usize nlen, Array<f64>& out_f) {
         out_f.resize(nlen);
@@ -2100,8 +2100,8 @@ Error imgaborfilt_2d(MatRef<f64> img, f64 wavelength, f64 orientation_deg, f64 s
         }
     }
 
-    fft::ifft_batch(buf0.as_ref(), buf1.as_mut_ref(), lay0);
-    fft::ifft_batch(buf1.as_ref(), buf0.as_mut_ref(), lay1);
+    KEEL_TRY(fft::ifft_batch(buf0.as_ref(), lay0, buf1.as_mut_ref(), scratch.allocator()));
+    KEEL_TRY(fft::ifft_batch(buf1.as_ref(), lay1, buf0.as_mut_ref(), scratch.allocator()));
 
     f64* out_mag_col_major = out_mag.data();
     f64* out_phase_col_major = out_phase.data();

@@ -51,25 +51,47 @@ enum class PixelSampleType : u8 {
 //   - signed integers `I8/I16/I32` map `[min, max] -> [0.0, 1.0]` (`(v - min) / (max - min)`)
 [[nodiscard]] Error interleaved_to_planar_f64(ByteRef interleaved, usize width, usize height,
                                               usize channels, usize row_stride_bytes,
-                                              PixelSampleType sample_type,
-                                              MutVolRef<f64> out_planar,
-                                              bool normalize_integers = true) noexcept;
+                                              PixelSampleType sample_type, bool normalize_integers,
+                                              MutVolRef<f64> out_planar) noexcept;
+[[nodiscard]] inline Error interleaved_to_planar_f64(ByteRef interleaved, usize width, usize height,
+                                                     usize channels, usize row_stride_bytes,
+                                                     PixelSampleType sample_type,
+                                                     MutVolRef<f64> out_planar) noexcept {
+    return interleaved_to_planar_f64(interleaved, width, height, channels, row_stride_bytes,
+                                     sample_type, true, out_planar);
+}
 
 [[nodiscard]] Error planar_f64_to_interleaved(VolRef<f64> in_planar, usize row_stride_bytes,
-                                              PixelSampleType sample_type,
-                                              MutByteRef out_interleaved,
-                                              bool normalized_integers = true) noexcept;
+                                              PixelSampleType sample_type, bool normalized_integers,
+                                              MutByteRef out_interleaved) noexcept;
+[[nodiscard]] inline Error planar_f64_to_interleaved(VolRef<f64> in_planar, usize row_stride_bytes,
+                                                     PixelSampleType sample_type,
+                                                     MutByteRef out_interleaved) noexcept {
+    return planar_f64_to_interleaved(in_planar, row_stride_bytes, sample_type, true,
+                                     out_interleaved);
+}
 
 [[nodiscard]] Error interleaved_to_planar_f32(ByteRef interleaved, usize width, usize height,
                                               usize channels, usize row_stride_bytes,
-                                              PixelSampleType sample_type,
-                                              MutVolRef<f32> out_planar,
-                                              bool normalize_integers = true) noexcept;
+                                              PixelSampleType sample_type, bool normalize_integers,
+                                              MutVolRef<f32> out_planar) noexcept;
+[[nodiscard]] inline Error interleaved_to_planar_f32(ByteRef interleaved, usize width, usize height,
+                                                     usize channels, usize row_stride_bytes,
+                                                     PixelSampleType sample_type,
+                                                     MutVolRef<f32> out_planar) noexcept {
+    return interleaved_to_planar_f32(interleaved, width, height, channels, row_stride_bytes,
+                                     sample_type, true, out_planar);
+}
 
 [[nodiscard]] Error planar_f32_to_interleaved(VolRef<f32> in_planar, usize row_stride_bytes,
-                                              PixelSampleType sample_type,
-                                              MutByteRef out_interleaved,
-                                              bool normalized_integers = true) noexcept;
+                                              PixelSampleType sample_type, bool normalized_integers,
+                                              MutByteRef out_interleaved) noexcept;
+[[nodiscard]] inline Error planar_f32_to_interleaved(VolRef<f32> in_planar, usize row_stride_bytes,
+                                                     PixelSampleType sample_type,
+                                                     MutByteRef out_interleaved) noexcept {
+    return planar_f32_to_interleaved(in_planar, row_stride_bytes, sample_type, true,
+                                     out_interleaved);
+}
 
 namespace detail {
 template <typename V>
@@ -100,43 +122,92 @@ template <typename V>
         return 0u;
     }
 }
+
+[[nodiscard]] constexpr usize bridge_sample_bytes(PixelSampleType sample_type) noexcept {
+    switch (sample_type) {
+        case PixelSampleType::U8:
+        case PixelSampleType::I8:
+            return 1u;
+        case PixelSampleType::U16:
+        case PixelSampleType::I16:
+            return 2u;
+        case PixelSampleType::U32:
+        case PixelSampleType::I32:
+        case PixelSampleType::F32:
+            return 4u;
+        case PixelSampleType::F64:
+            return 8u;
+    }
+    return 0u;
+}
 } // namespace detail
 
 // Direct zero-dependency bridge for `keel::imagefile::ImageView` / `MutImageView` / `Image`.
 template <detail::ImageViewLike View>
-[[nodiscard]] inline Error image_to_planar_f64(const View& view, MutVolRef<f64> out_planar,
-                                               bool normalize_integers = true) noexcept {
+[[nodiscard]] inline Error image_to_planar_f64(const View& view, bool normalize_integers,
+                                               MutVolRef<f64> out_planar) noexcept {
     return interleaved_to_planar_f64(ByteRef(view.pixels.data(), view.pixels.size()),
                                      as<usize>(view.width), as<usize>(view.height),
                                      as<usize>(view.channels), detail::view_stride_bytes(view),
                                      static_cast<PixelSampleType>(as<u8>(view.sample_type)),
-                                     out_planar, normalize_integers);
+                                     normalize_integers, out_planar);
 }
 
 template <detail::ImageViewLike View>
-[[nodiscard]] inline Error image_to_planar_f64(const View& view, MutMatRef<f64> out_gray,
-                                               bool normalize_integers = true) noexcept {
+[[nodiscard]] inline Error image_to_planar_f64(const View& view,
+                                               MutVolRef<f64> out_planar) noexcept {
+    return image_to_planar_f64(view, true, out_planar);
+}
+
+template <detail::ImageViewLike View>
+[[nodiscard]] inline Error image_to_planar_f64(const View& view, bool normalize_integers,
+                                               MutMatRef<f64> out_gray) noexcept {
     if (out_gray.empty()) return Error{ErrorCode::InvalidArgument, 0};
     return image_to_planar_f64(
-        view,
+        view, normalize_integers,
         MutVolRef<f64>(MutArrayRef<f64>(out_gray.data(), out_gray.size()), out_gray.rows(),
-                       out_gray.cols(), 1u),
-        normalize_integers);
+                       out_gray.cols(), 1u));
 }
 
 template <detail::ImageViewLike View>
-[[nodiscard]] inline Error image_to_planar_f32(const View& view, MutVolRef<f32> out_planar,
-                                               bool normalize_integers = true) noexcept {
+[[nodiscard]] inline Error image_to_planar_f64(const View& view, MutMatRef<f64> out_gray) noexcept {
+    return image_to_planar_f64(view, true, out_gray);
+}
+
+template <detail::ImageViewLike View>
+[[nodiscard]] inline Error image_to_planar_f32(const View& view, bool normalize_integers,
+                                               MutVolRef<f32> out_planar) noexcept {
     return interleaved_to_planar_f32(ByteRef(view.pixels.data(), view.pixels.size()),
                                      as<usize>(view.width), as<usize>(view.height),
                                      as<usize>(view.channels), detail::view_stride_bytes(view),
                                      static_cast<PixelSampleType>(as<u8>(view.sample_type)),
-                                     out_planar, normalize_integers);
+                                     normalize_integers, out_planar);
+}
+
+template <detail::ImageViewLike View>
+[[nodiscard]] inline Error image_to_planar_f32(const View& view,
+                                               MutVolRef<f32> out_planar) noexcept {
+    return image_to_planar_f32(view, true, out_planar);
+}
+
+template <detail::ImageViewLike View>
+[[nodiscard]] inline Error image_to_planar_f32(const View& view, bool normalize_integers,
+                                               MutMatRef<f32> out_gray) noexcept {
+    if (out_gray.empty()) return Error{ErrorCode::InvalidArgument, 0};
+    return image_to_planar_f32(
+        view, normalize_integers,
+        MutVolRef<f32>(MutArrayRef<f32>(out_gray.data(), out_gray.size()), out_gray.rows(),
+                       out_gray.cols(), 1u));
+}
+
+template <detail::ImageViewLike View>
+[[nodiscard]] inline Error image_to_planar_f32(const View& view, MutMatRef<f32> out_gray) noexcept {
+    return image_to_planar_f32(view, true, out_gray);
 }
 
 template <detail::MutImageViewLike MutView>
-[[nodiscard]] inline Error planar_f64_to_image(VolRef<f64> in_planar, MutView& dst_view,
-                                               bool normalized_integers = true) noexcept {
+[[nodiscard]] inline Error planar_f64_to_image(VolRef<f64> in_planar, bool normalized_integers,
+                                               MutView& dst_view) noexcept {
     if (in_planar.empty() || as<usize>(dst_view.height) != in_planar.extent(0) ||
         as<usize>(dst_view.width) != in_planar.extent(1) ||
         as<usize>(dst_view.channels) != in_planar.extent(2)) {
@@ -144,18 +215,62 @@ template <detail::MutImageViewLike MutView>
     }
     return planar_f64_to_interleaved(
         in_planar, detail::view_stride_bytes(dst_view),
-        static_cast<PixelSampleType>(as<u8>(dst_view.sample_type)),
-        MutByteRef(dst_view.pixels.data(), dst_view.pixels.size()), normalized_integers);
+        static_cast<PixelSampleType>(as<u8>(dst_view.sample_type)), normalized_integers,
+        MutByteRef(dst_view.pixels.data(), dst_view.pixels.size()));
 }
 
 template <detail::MutImageViewLike MutView>
-[[nodiscard]] inline Error planar_f64_to_image(MatRef<f64> in_gray, MutView& dst_view,
-                                               bool normalized_integers = true) noexcept {
+[[nodiscard]] inline Error planar_f64_to_image(VolRef<f64> in_planar, MutView& dst_view) noexcept {
+    return planar_f64_to_image(in_planar, true, dst_view);
+}
+
+template <detail::MutImageViewLike MutView>
+[[nodiscard]] inline Error planar_f64_to_image(MatRef<f64> in_gray, bool normalized_integers,
+                                               MutView& dst_view) noexcept {
     if (in_gray.empty()) return Error{ErrorCode::InvalidArgument, 0};
     return planar_f64_to_image(
         VolRef<f64>(ArrayRef<f64>(in_gray.data(), in_gray.size()), in_gray.rows(), in_gray.cols(),
                     1u),
-        dst_view, normalized_integers);
+        normalized_integers, dst_view);
+}
+
+template <detail::MutImageViewLike MutView>
+[[nodiscard]] inline Error planar_f64_to_image(MatRef<f64> in_gray, MutView& dst_view) noexcept {
+    return planar_f64_to_image(in_gray, true, dst_view);
+}
+
+template <detail::MutImageViewLike MutView>
+[[nodiscard]] inline Error planar_f32_to_image(VolRef<f32> in_planar, bool normalized_integers,
+                                               MutView& dst_view) noexcept {
+    if (in_planar.empty() || as<usize>(dst_view.height) != in_planar.extent(0) ||
+        as<usize>(dst_view.width) != in_planar.extent(1) ||
+        as<usize>(dst_view.channels) != in_planar.extent(2)) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    return planar_f32_to_interleaved(
+        in_planar, detail::view_stride_bytes(dst_view),
+        static_cast<PixelSampleType>(as<u8>(dst_view.sample_type)), normalized_integers,
+        MutByteRef(dst_view.pixels.data(), dst_view.pixels.size()));
+}
+
+template <detail::MutImageViewLike MutView>
+[[nodiscard]] inline Error planar_f32_to_image(VolRef<f32> in_planar, MutView& dst_view) noexcept {
+    return planar_f32_to_image(in_planar, true, dst_view);
+}
+
+template <detail::MutImageViewLike MutView>
+[[nodiscard]] inline Error planar_f32_to_image(MatRef<f32> in_gray, bool normalized_integers,
+                                               MutView& dst_view) noexcept {
+    if (in_gray.empty()) return Error{ErrorCode::InvalidArgument, 0};
+    return planar_f32_to_image(
+        VolRef<f32>(ArrayRef<f32>(in_gray.data(), in_gray.size()), in_gray.rows(), in_gray.cols(),
+                    1u),
+        normalized_integers, dst_view);
+}
+
+template <detail::MutImageViewLike MutView>
+[[nodiscard]] inline Error planar_f32_to_image(MatRef<f32> in_gray, MutView& dst_view) noexcept {
+    return planar_f32_to_image(in_gray, true, dst_view);
 }
 
 template <typename Img>
@@ -169,25 +284,8 @@ template <typename Img>
     if (w > Limits<u32>::kMax || h > Limits<u32>::kMax || ch > Limits<u16>::kMax) {
         return ErrorCode::OutOfRange;
     }
-    usize bps = 1u;
-    switch (sample_type) {
-        case PixelSampleType::U8:
-        case PixelSampleType::I8:
-            bps = 1u;
-            break;
-        case PixelSampleType::U16:
-        case PixelSampleType::I16:
-            bps = 2u;
-            break;
-        case PixelSampleType::U32:
-        case PixelSampleType::I32:
-        case PixelSampleType::F32:
-            bps = 4u;
-            break;
-        case PixelSampleType::F64:
-            bps = 8u;
-            break;
-    }
+    const usize bps = detail::bridge_sample_bytes(sample_type);
+    if (bps == 0u) return ErrorCode::InvalidArgument;
     if (in_planar.size() > Limits<usize>::kMax / bps) {
         return ErrorCode::OutOfRange;
     }
@@ -198,8 +296,36 @@ template <typename Img>
     out.sample_type = static_cast<decltype(out.sample_type)>(as<u8>(sample_type));
     out.pixels = Array<u8>(in_planar.size() * bps, u8{0}, alloc);
     KEEL_TRY(planar_f64_to_interleaved(
-        in_planar, 0u, sample_type, MutByteRef(out.pixels.data(), out.pixels.size()),
-        normalized_integers));
+        in_planar, 0u, sample_type, normalized_integers,
+        MutByteRef(out.pixels.data(), out.pixels.size())));
+    return out;
+}
+
+template <typename Img>
+[[nodiscard]] inline Result<Img> planar_f32_to_image(
+    VolRef<f32> in_planar, PixelSampleType sample_type = PixelSampleType::U8,
+    bool normalized_integers = true, Allocator* alloc = nullptr) {
+    if (in_planar.empty()) return ErrorCode::InvalidArgument;
+    const usize h = in_planar.extent(0);
+    const usize w = in_planar.extent(1);
+    const usize ch = in_planar.extent(2);
+    if (w > Limits<u32>::kMax || h > Limits<u32>::kMax || ch > Limits<u16>::kMax) {
+        return ErrorCode::OutOfRange;
+    }
+    const usize bps = detail::bridge_sample_bytes(sample_type);
+    if (bps == 0u) return ErrorCode::InvalidArgument;
+    if (in_planar.size() > Limits<usize>::kMax / bps) {
+        return ErrorCode::OutOfRange;
+    }
+    Img out;
+    out.width = as<u32>(w);
+    out.height = as<u32>(h);
+    out.channels = as<u16>(ch);
+    out.sample_type = static_cast<decltype(out.sample_type)>(as<u8>(sample_type));
+    out.pixels = Array<u8>(in_planar.size() * bps, u8{0}, alloc);
+    KEEL_TRY(planar_f32_to_interleaved(
+        in_planar, 0u, sample_type, normalized_integers,
+        MutByteRef(out.pixels.data(), out.pixels.size())));
     return out;
 }
 
@@ -300,6 +426,11 @@ struct PlanarColormap {
     Array<f64> r;
     Array<f64> g;
     Array<f64> b;
+
+    PlanarColormap() noexcept = default;
+    explicit PlanarColormap(Allocator* alloc) noexcept : r(alloc), g(alloc), b(alloc) {}
+    PlanarColormap(Array<f64> r_in, Array<f64> g_in, Array<f64> b_in) noexcept
+        : r(keel::move(r_in)), g(keel::move(g_in)), b(keel::move(b_in)) {}
 };
 
 // Palette nearest-neighbor RGB quantization, colormap deduplication, and graph coloring.
@@ -322,9 +453,9 @@ struct PlanarColormap {
 // Image Quality, Statistics & 2D Correlation
 // ============================================================================
 
-[[nodiscard]] f64 mse(ArrayRef<f64> a, ArrayRef<f64> b) noexcept;
-[[nodiscard]] f64 mse(ArrayRef<c64> a, ArrayRef<c64> b) noexcept;
-[[nodiscard]] f64 psnr(ArrayRef<f64> a, ArrayRef<f64> b, f64 peak = 1.0) noexcept;
+[[nodiscard]] Result<f64> mse(ArrayRef<f64> a, ArrayRef<f64> b) noexcept;
+[[nodiscard]] Result<f64> mse(ArrayRef<c64> a, ArrayRef<c64> b) noexcept;
+[[nodiscard]] Result<f64> psnr(ArrayRef<f64> a, ArrayRef<f64> b, f64 peak = 1.0) noexcept;
 
 [[nodiscard]] f64 mean2(ArrayRef<f64> img) noexcept;
 [[nodiscard]] f64 std2(ArrayRef<f64> img) noexcept;
@@ -428,6 +559,11 @@ struct Kernel3D {
     usize depth = 0;
     Array<f64> data;
 
+    Kernel3D() noexcept = default;
+    explicit Kernel3D(Allocator* alloc) noexcept : data(alloc) {}
+    Kernel3D(usize h_in, usize w_in, usize d_in, Array<f64> data_in) noexcept
+        : height(h_in), width(w_in), depth(d_in), data(keel::move(data_in)) {}
+
     [[nodiscard]] VolRef<f64> view() const noexcept KEEL_LIFETIMEBOUND {
         return VolRef<f64>(data.as_ref(), height, width, depth);
     }
@@ -528,6 +664,10 @@ struct Resize3DOptions {
 // Column-major `in_h x in_w x channels` -> `out_h x out_w x channels`.
 [[nodiscard]] Error resize_2d(VolRef<f64> in, const Resize2DOptions& opts, MutVolRef<f64> out,
                               Allocator* alloc = nullptr);
+[[nodiscard]] inline Error resize_2d(VolRef<f64> in, MutVolRef<f64> out,
+                                     Allocator* alloc = nullptr) {
+    return resize_2d(in, Resize2DOptions{}, out, alloc);
+}
 [[nodiscard]] inline Error resize_2d(MatRef<f64> in, const Resize2DOptions& opts,
                                      MutMatRef<f64> out, Allocator* alloc = nullptr) {
     if (in.empty() || out.empty()) return Error{ErrorCode::InvalidArgument, 0};
@@ -537,10 +677,18 @@ struct Resize3DOptions {
                                     out.cols(), 1u),
                      alloc);
 }
+[[nodiscard]] inline Error resize_2d(MatRef<f64> in, MutMatRef<f64> out,
+                                     Allocator* alloc = nullptr) {
+    return resize_2d(in, Resize2DOptions{}, out, alloc);
+}
 
 // Column-major `in_r x in_c x in_d` -> `out_r x out_c x out_d`.
 [[nodiscard]] Error resize_3d(VolRef<f64> in, const Resize3DOptions& opts, MutVolRef<f64> out,
                               Allocator* alloc = nullptr);
+[[nodiscard]] inline Error resize_3d(VolRef<f64> in, MutVolRef<f64> out,
+                                     Allocator* alloc = nullptr) {
+    return resize_3d(in, Resize3DOptions{}, out, alloc);
+}
 
 enum class RotateInterp : u8 {
     Nearest = 0,
@@ -608,6 +756,11 @@ struct Kernel2D {
     usize cols = 0;
     Array<f64> data;
 
+    Kernel2D() noexcept = default;
+    explicit Kernel2D(Allocator* alloc) noexcept : data(alloc) {}
+    Kernel2D(usize rows_in, usize cols_in, Array<f64> data_in) noexcept
+        : rows(rows_in), cols(cols_in), data(keel::move(data_in)) {}
+
     [[nodiscard]] MatRef<f64> view() const noexcept KEEL_LIFETIMEBOUND {
         return MatRef<f64>(data.as_ref(), rows, cols);
     }
@@ -672,9 +825,17 @@ using DehazeOptionsF32 = DehazeOptionsT<f32>;
 [[nodiscard]] Error dehaze(VolRef<f64> in_planar, const DehazeOptions& opts,
                            MutVolRef<f64> out_planar, MutMatRef<f64> out_thickness = {},
                            MutArrayRef<f64> out_atm = {}, Allocator* alloc = nullptr);
+[[nodiscard]] inline Error dehaze(VolRef<f64> in_planar, MutVolRef<f64> out_planar,
+                                  Allocator* alloc = nullptr) {
+    return dehaze(in_planar, DehazeOptions{}, out_planar, {}, {}, alloc);
+}
 [[nodiscard]] Error dehaze(VolRef<f32> in_planar, const DehazeOptionsF32& opts,
                            MutVolRef<f32> out_planar, MutMatRef<f32> out_thickness = {},
                            MutArrayRef<f32> out_atm = {}, Allocator* alloc = nullptr);
+[[nodiscard]] inline Error dehaze(VolRef<f32> in_planar, MutVolRef<f32> out_planar,
+                                  Allocator* alloc = nullptr) {
+    return dehaze(in_planar, DehazeOptionsF32{}, out_planar, {}, {}, alloc);
+}
 
 // ============================================================================
 // Contrast Enhancement, Adaptive Thresholding, Multi-Otsu & Flat-Fielding
@@ -727,6 +888,10 @@ struct ClaheOptions {
 // Contrast Limited Adaptive Histogram Equalization (Zuiderveld 1994) on 2D column-major image.
 [[nodiscard]] Error clahe_2d(MatRef<f64> img, const ClaheOptions& opts, MutMatRef<f64> out,
                              Allocator* alloc = nullptr);
+[[nodiscard]] inline Error clahe_2d(MatRef<f64> img, MutMatRef<f64> out,
+                                    Allocator* alloc = nullptr) {
+    return clahe_2d(img, ClaheOptions{}, out, alloc);
+}
 
 // Multi-level Otsu thresholding (1 <= num_levels <= 5; writes `out_thresh` of length `num_levels`
 // and returns the separability effectiveness metric in `[0, 1]`).
@@ -763,7 +928,7 @@ enum class WcodematMode : u8 {
     Col,
 };
 
-// Pseudo-color quantization into 1..nb levels (`Mat` / `Row` / `Col`).
+// Pseudo-color quantization into 0..nb-1 levels (`Mat` / `Row` / `Col`).
 [[nodiscard]] Error wcodemat(VolRef<f64> x, i32 nb, WcodematMode mode, bool absol,
                              MutVolRef<f64> out) noexcept;
 [[nodiscard]] inline Error wcodemat(MatRef<f64> x, i32 nb, WcodematMode mode, bool absol,
@@ -785,6 +950,11 @@ struct StrelMask {
     usize rows = 0;
     usize cols = 0;
     Array<u8> mask; // 0/1 column-major (rows * cols)
+
+    StrelMask() noexcept = default;
+    explicit StrelMask(Allocator* alloc) noexcept : mask(alloc) {}
+    StrelMask(usize rows_in, usize cols_in, Array<u8> mask_in) noexcept
+        : rows(rows_in), cols(cols_in), mask(keel::move(mask_in)) {}
 
     [[nodiscard]] MatRef<u8> view() const noexcept KEEL_LIFETIMEBOUND {
         return MatRef<u8>(mask.as_ref(), rows, cols);
@@ -949,6 +1119,10 @@ struct ImfilterOptions {
 // Output size is `(height + k_h - 1) x (width + k_w - 1)` when `full == true`, else `height x width`.
 [[nodiscard]] Error imfilter_2d(MatRef<f64> img, MatRef<f64> kernel, const ImfilterOptions& opts,
                                 MutMatRef<f64> out) noexcept;
+[[nodiscard]] inline Error imfilter_2d(MatRef<f64> img, MatRef<f64> kernel,
+                                       MutMatRef<f64> out) noexcept {
+    return imfilter_2d(img, kernel, ImfilterOptions{}, out);
+}
 
 // 2D / 3D box filter on precomputed integral images `(h1 x w1 [x pages])` or `(h1 x w1 x d1)`.
 [[nodiscard]] Error integral_box_filter_2d(VolRef<f64> sat, i32 fh, i32 fw, f64 norm_factor,
@@ -984,7 +1158,7 @@ struct ImfilterOptions {
 [[nodiscard]] Error imbilatfilt_2d(MatRef<f64> img, f64 degree_of_smoothing, f64 spatial_sigma,
                                    MutMatRef<f64> out, Allocator* alloc = nullptr);
 
-// Local standard deviation, general order-statistic, local entropy, and local range filters.
+// Local standard deviation, general 0-based order-statistic (`0 <= nth < domain_nnz`), local entropy, and local range filters.
 [[nodiscard]] Error stdfilt_2d(MatRef<f64> img, MatRef<u8> domain, MutMatRef<f64> out,
                                Allocator* alloc = nullptr);
 [[nodiscard]] Error ordfilt2_2d(MatRef<f64> img, i32 nth, MatRef<u8> domain,
@@ -1086,9 +1260,21 @@ enum class PhantomModel : u8 {
 // Connected Components, Distance Transform & Region Descriptors
 // ============================================================================
 
-inline constexpr u32 kRegionPropBasic = 0u;
-inline constexpr u32 kRegionPropEllipse = 1u << 0;
-inline constexpr u32 kRegionPropPerimeter = 1u << 1;
+enum class RegionPropFlags : u32 {
+    Basic = 0u,
+    Ellipse = 1u << 0,
+    Perimeter = 1u << 1,
+};
+
+[[nodiscard]] constexpr RegionPropFlags operator|(RegionPropFlags a, RegionPropFlags b) noexcept {
+    return static_cast<RegionPropFlags>(as<u32>(a) | as<u32>(b));
+}
+[[nodiscard]] constexpr RegionPropFlags operator&(RegionPropFlags a, RegionPropFlags b) noexcept {
+    return static_cast<RegionPropFlags>(as<u32>(a) & as<u32>(b));
+}
+[[nodiscard]] constexpr RegionPropFlags operator~(RegionPropFlags a) noexcept {
+    return static_cast<RegionPropFlags>(~as<u32>(a));
+}
 
 struct RegionProps2D {
     i64 area = 0;
@@ -1151,6 +1337,14 @@ struct BoundariesResult {
     i32 num_labels = 0;
     Array<BoundaryPoint> points;
     Array<usize> offsets;
+
+    BoundariesResult() noexcept = default;
+    explicit BoundariesResult(Allocator* alloc) noexcept : points(alloc), offsets(alloc) {}
+    BoundariesResult(i32 num_labels_in, Array<BoundaryPoint> points_in,
+                     Array<usize> offsets_in) noexcept
+        : num_labels(num_labels_in),
+          points(keel::move(points_in)),
+          offsets(keel::move(offsets_in)) {}
 };
 
 // Moore-Neighbor outer boundary tracing for all connected components (CSR offsets).
@@ -1159,13 +1353,13 @@ struct BoundariesResult {
                                                        Allocator* alloc = nullptr);
 
 // Vossepoel-Smeulders boundary perimeter for a single labeled region.
-[[nodiscard]] f64 region_perimeter_2d(MatRef<i32> labels, i32 label, i32 start_row, i32 start_col,
-                                      Allocator* alloc = nullptr);
+[[nodiscard]] Result<f64> region_perimeter_2d(MatRef<i32> labels, i32 label, i32 start_row,
+                                              i32 start_col, Allocator* alloc = nullptr);
 
 // Per-region geometric descriptors from a 1..num_labels label image.
-[[nodiscard]] Result<Array<RegionProps2D>> region_props_2d(MatRef<i32> labels, i32 num_labels,
-                                                           u32 prop_flags = kRegionPropBasic,
-                                                           Allocator* alloc = nullptr);
+[[nodiscard]] Result<Array<RegionProps2D>> region_props_2d(
+    MatRef<i32> labels, i32 num_labels, RegionPropFlags prop_flags = RegionPropFlags::Basic,
+    Allocator* alloc = nullptr);
 
 // Component attribute evaluation (supports all 17 bwpropfilt attributes on CSR pixel lists).
 [[nodiscard]] Error region_component_attrs(ArrayRef<i32> pixel_rows, ArrayRef<i32> pixel_cols,
@@ -1177,6 +1371,11 @@ struct BoundariesResult {
 struct ChainCodeResult {
     Array<f64> fcc;
     Array<f64> diff;
+
+    ChainCodeResult() noexcept = default;
+    explicit ChainCodeResult(Allocator* alloc) noexcept : fcc(alloc), diff(alloc) {}
+    ChainCodeResult(Array<f64> fcc_in, Array<f64> diff_in) noexcept
+        : fcc(keel::move(fcc_in)), diff(keel::move(diff_in)) {}
 };
 
 // 8-direction Freeman chain code and cyclic mod-8 first difference.
@@ -1222,6 +1421,14 @@ struct HoughResult {
     usize num_theta = 0;
     Array<f64> accumulator; // Column-major `num_rho x num_theta`
     Array<f64> rho;
+
+    HoughResult() noexcept = default;
+    explicit HoughResult(Allocator* alloc) noexcept : accumulator(alloc), rho(alloc) {}
+    HoughResult(usize nrho_in, usize ntheta_in, Array<f64> acc_in, Array<f64> rho_in) noexcept
+        : num_rho(nrho_in),
+          num_theta(ntheta_in),
+          accumulator(keel::move(acc_in)),
+          rho(keel::move(rho_in)) {}
 
     [[nodiscard]] MatRef<f64> view() const noexcept KEEL_LIFETIMEBOUND {
         return MatRef<f64>(accumulator.as_ref(), num_rho, num_theta);
@@ -1304,11 +1511,11 @@ enum class GeodesicMetric : u8 {
 };
 
 // Binary mask similarity metrics.
-[[nodiscard]] f64 dice_coeff(ArrayRef<u8> a, ArrayRef<u8> b) noexcept;
-[[nodiscard]] f64 jaccard_index(ArrayRef<u8> a, ArrayRef<u8> b) noexcept;
+[[nodiscard]] Result<f64> dice_coeff(ArrayRef<u8> a, ArrayRef<u8> b) noexcept;
+[[nodiscard]] Result<f64> jaccard_index(ArrayRef<u8> a, ArrayRef<u8> b) noexcept;
 
 // Region boundary mask from a 2D label matrix.
-[[nodiscard]] Error boundarymask_2d(MatRef<i64> labels, i32 conn, MutMatRef<u8> out) noexcept;
+[[nodiscard]] Error boundarymask_2d(MatRef<i32> labels, i32 conn, MutMatRef<u8> out) noexcept;
 
 // 8-connected intensity-tolerance region growing from 0-based `(seed_row, seed_col)`.
 [[nodiscard]] Error grayconnected_2d(MatRef<f64> img, i32 seed_row, i32 seed_col, f64 tol,
@@ -1344,7 +1551,7 @@ enum class GeodesicMetric : u8 {
                                             Allocator* alloc = nullptr);
 
 // 2D Meyer watershed transform (0 = ridge line, 1..num_basins = catchment basins; returns num_basins).
-[[nodiscard]] Result<u32> watershed_2d(MatRef<f64> img, i32 conn, MutMatRef<u32> out_labels,
+[[nodiscard]] Result<i32> watershed_2d(MatRef<f64> img, i32 conn, MutMatRef<i32> out_labels,
                                        Allocator* alloc = nullptr);
 
 } // namespace keel::image

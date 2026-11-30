@@ -1,5 +1,6 @@
 #include "keel/image.h"
 
+#include "keel/arena.h"
 #include "keel/math.h"
 
 namespace keel::image {
@@ -746,13 +747,15 @@ Error adaptthresh_2d(MatRef<f64> unit_img, f64 sensitivity, i32 neighborhood, bo
     }
     if ((neighborhood & 1) == 0) neighborhood += 1;
 
-    Array<f64> local_stat(n, 0.0, alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Array<f64> local_stat(n, 0.0, scratch.allocator());
     MutMatRef<f64> ls_mat(local_stat.as_mut_ref(), height, width);
     if (gaussian) {
         const f64 sigma = as<f64>(neighborhood) / 6.0;
-        (void)gaussian_filter_2d(unit_img, sigma, neighborhood, false, ls_mat, alloc);
+        KEEL_TRY(gaussian_filter_2d(unit_img, sigma, neighborhood, false, ls_mat,
+                                    scratch.allocator()));
     } else {
-        (void)box_filter_2d_replicate(unit_img, neighborhood, ls_mat, alloc);
+        KEEL_TRY(box_filter_2d_replicate(unit_img, neighborhood, ls_mat, scratch.allocator()));
     }
 
     const f64 scale = 1.6 - sensitivity;
@@ -785,13 +788,15 @@ Error flatfield_2d(VolRef<f64> unit_planar, f64 sigma, MatRef<u8> mask, MutVolRe
 
     const bool have_mask = !mask.empty();
     const u8* mask_col_major = mask.data();
-    Array<f64> blurred(plane, 0.0, alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Array<f64> blurred(plane, 0.0, scratch.allocator());
     constexpr f64 kEps = 1e-12;
 
     for (usize p = 0; p < pages; ++p) {
         const ArrayRef<f64> ap(unit_planar.data() + p * plane, plane);
-        (void)gaussian_filter_2d(MatRef<f64>(ap, height, width), sigma, filter_size, true,
-                                 MutMatRef<f64>(blurred.as_mut_ref(), height, width), alloc);
+        KEEL_TRY(gaussian_filter_2d(MatRef<f64>(ap, height, width), sigma, filter_size, true,
+                                    MutMatRef<f64>(blurred.as_mut_ref(), height, width),
+                                    scratch.allocator()));
 
         f64 mean_a = 0.0;
         if (have_mask) {
@@ -837,9 +842,9 @@ Error wcodemat(VolRef<f64> x, i32 nb, WcodematMode mode, bool absol, MutVolRef<f
     };
     auto encode = [&](f64 v, f64 mn, f64 mx) noexcept -> f64 {
         const f64 span = mx - mn;
-        if (span == 0.0) return 1.0;
-        f64 y = floor((v - mn) / span * as<f64>(nb)) + 1.0;
-        return clamp(y, 1.0, as<f64>(nb));
+        if (span == 0.0) return 0.0;
+        f64 y = floor((v - mn) / span * as<f64>(nb));
+        return clamp(y, 0.0, as<f64>(nb - 1));
     };
 
     if (mode == WcodematMode::Mat) {

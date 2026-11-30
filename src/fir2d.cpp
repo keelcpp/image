@@ -1,5 +1,6 @@
 #include "keel/image.h"
 
+#include "keel/arena.h"
 #include "keel/fft.h"
 #include "keel/math.h"
 
@@ -89,7 +90,8 @@ Error fsamp2(MatRef<f64> hd, MutMatRef<f64> out, Allocator* alloc) {
     const ArrayRef<f64> hd_col_major(hd.data(), n);
     MutArrayRef<f64> out_col_major(out.data(), n);
 
-    Array<c64> shifted(n, c64(0.0, 0.0), alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Array<c64> shifted(n, c64(0.0, 0.0), scratch.allocator());
     {
         const usize hh = h / 2;
         const usize ww = w / 2;
@@ -102,11 +104,12 @@ Error fsamp2(MatRef<f64> hd, MutMatRef<f64> out, Allocator* alloc) {
         }
     }
 
-    fft::ifft_2d_inplace(shifted.as_mut_ref(), h, w, fft::FftStorageOrder::ColMajor);
+    KEEL_TRY(fft::ifft_2d_inplace(MutMatRef<c64>(shifted.as_mut_ref(), h, w),
+                                  fft::FftNormalization::Backward, scratch.allocator()));
 
-    Array<f64> real_part(n, 0.0, alloc);
+    Array<f64> real_part(n, 0.0, scratch.allocator());
     for (usize i = 0; i < n; ++i) real_part[i] = shifted[i].real();
-    fft::fftshift_2d_inplace(real_part.as_mut_ref(), h, w, fft::FftStorageOrder::ColMajor);
+    fft::fftshift_2d_inplace(MutMatRef<f64>(real_part.as_mut_ref(), h, w));
     rot90_2(real_part.as_ref(), h, w, out_col_major);
     return Error::ok();
 }
@@ -118,13 +121,15 @@ Error fsamp2(MatRef<c64> hd, MutMatRef<c64> out, Allocator* alloc) {
     const usize h = hd.rows();
     const usize w = hd.cols();
     const usize n = hd.size();
-    const ArrayRef<c64> hd_col_major(hd.data(), n);
     MutArrayRef<c64> out_col_major(out.data(), n);
 
-    Array<c64> shifted(n, c64(0.0, 0.0), alloc);
-    fft::ifftshift_2d(hd_col_major, shifted.as_mut_ref(), h, w, fft::FftStorageOrder::ColMajor);
-    fft::ifft_2d_inplace(shifted.as_mut_ref(), h, w, fft::FftStorageOrder::ColMajor);
-    fft::fftshift_2d_inplace(shifted.as_mut_ref(), h, w, fft::FftStorageOrder::ColMajor);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Array<c64> shifted(n, c64(0.0, 0.0), scratch.allocator());
+    MutMatRef<c64> shifted_mat(shifted.as_mut_ref(), h, w);
+    KEEL_TRY(fft::ifftshift_2d(hd, shifted_mat));
+    KEEL_TRY(fft::ifft_2d_inplace(shifted_mat, fft::FftNormalization::Backward,
+                                  scratch.allocator()));
+    fft::fftshift_2d_inplace(shifted_mat);
     rot90_2(shifted.as_ref(), h, w, out_col_major);
     return Error::ok();
 }
@@ -304,8 +309,8 @@ Error fwind1(MatRef<f64> hd, ArrayRef<f64> win1, ArrayRef<f64> win2, MutMatRef<f
     }
 
     Array<f64> h(m_out * n_out, 0.0, alloc);
-    (void)fsamp2(MatRef<f64>(hd_used, m_out, n_out), MutMatRef<f64>(h.as_mut_ref(), m_out, n_out),
-                 alloc);
+    KEEL_TRY(fsamp2(MatRef<f64>(hd_used, m_out, n_out),
+                    MutMatRef<f64>(h.as_mut_ref(), m_out, n_out), alloc));
     for (usize i = 0; i < m_out * n_out; ++i) {
         out_col_major[i] = h[i] * w_mat[i];
     }
@@ -364,8 +369,8 @@ Error fwind1(MatRef<c64> hd, ArrayRef<c64> win1, ArrayRef<c64> win2, MutMatRef<c
     }
 
     Array<c64> h(m_out * n_out, c64(0.0, 0.0), alloc);
-    (void)fsamp2(MatRef<c64>(hd_used, m_out, n_out), MutMatRef<c64>(h.as_mut_ref(), m_out, n_out),
-                 alloc);
+    KEEL_TRY(fsamp2(MatRef<c64>(hd_used, m_out, n_out),
+                    MutMatRef<c64>(h.as_mut_ref(), m_out, n_out), alloc));
     for (usize i = 0; i < m_out * n_out; ++i) {
         out_col_major[i] = h[i] * w_mat[i];
     }
@@ -409,7 +414,7 @@ Error fwind2(MatRef<f64> hd, MatRef<f64> win, MutMatRef<f64> out, Allocator* all
     }
 
     Array<f64> h(mw * nw, 0.0, alloc);
-    (void)fsamp2(MatRef<f64>(hd_used, mw, nw), MutMatRef<f64>(h.as_mut_ref(), mw, nw), alloc);
+    KEEL_TRY(fsamp2(MatRef<f64>(hd_used, mw, nw), MutMatRef<f64>(h.as_mut_ref(), mw, nw), alloc));
     for (usize i = 0; i < mw * nw; ++i) {
         out_col_major[i] = h[i] * w_ref[i];
     }
@@ -453,7 +458,7 @@ Error fwind2(MatRef<c64> hd, MatRef<c64> win, MutMatRef<c64> out, Allocator* all
     }
 
     Array<c64> h(mw * nw, c64(0.0, 0.0), alloc);
-    (void)fsamp2(MatRef<c64>(hd_used, mw, nw), MutMatRef<c64>(h.as_mut_ref(), mw, nw), alloc);
+    KEEL_TRY(fsamp2(MatRef<c64>(hd_used, mw, nw), MutMatRef<c64>(h.as_mut_ref(), mw, nw), alloc));
     for (usize i = 0; i < mw * nw; ++i) {
         out_col_major[i] = h[i] * w_ref[i];
     }

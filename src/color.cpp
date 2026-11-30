@@ -43,7 +43,7 @@ template <typename Fn>
 Error apply_planar3(ArrayRef<f64> a, ArrayRef<f64> b, ArrayRef<f64> c, MutArrayRef<f64> o0,
                     MutArrayRef<f64> o1, MutArrayRef<f64> o2, Fn fn) noexcept {
     const usize n = a.size();
-    if (b.size() < n || c.size() < n || o0.size() < n || o1.size() < n || o2.size() < n) {
+    if (b.size() != n || c.size() != n || o0.size() < n || o1.size() < n || o2.size() < n) {
         return Error{ErrorCode::InvalidArgument, 0};
     }
     for (usize i = 0; i < n; ++i) {
@@ -203,7 +203,7 @@ Color3 lab_to_rgb(f64 l, f64 a, f64 b) noexcept {
 Error rgb_to_gray_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
                          MutArrayRef<f64> gray) noexcept {
     const usize n = r.size();
-    if (g.size() < n || b.size() < n || gray.size() < n) {
+    if (g.size() != n || b.size() != n || gray.size() < n) {
         return Error{ErrorCode::InvalidArgument, 0};
     }
     for (usize i = 0; i < n; ++i) {
@@ -215,7 +215,7 @@ Error rgb_to_gray_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
 Error rgb_to_gray_planar(ArrayRef<u8> r, ArrayRef<u8> g, ArrayRef<u8> b,
                          MutArrayRef<u8> gray) noexcept {
     const usize n = r.size();
-    if (g.size() < n || b.size() < n || gray.size() < n) {
+    if (g.size() != n || b.size() != n || gray.size() < n) {
         return Error{ErrorCode::InvalidArgument, 0};
     }
     for (usize i = 0; i < n; ++i) {
@@ -1173,28 +1173,28 @@ template <typename FloatT>
 
 Error interleaved_to_planar_f64(ByteRef interleaved, usize width, usize height, usize channels,
                                 usize row_stride_bytes, PixelSampleType sample_type,
-                                MutVolRef<f64> out_planar, bool normalize_integers) noexcept {
+                                bool normalize_integers, MutVolRef<f64> out_planar) noexcept {
     return interleaved_to_planar_impl<f64>(interleaved, width, height, channels, row_stride_bytes,
                                            sample_type, out_planar, normalize_integers);
 }
 
 Error planar_f64_to_interleaved(VolRef<f64> in_planar, usize row_stride_bytes,
-                                PixelSampleType sample_type, MutByteRef out_interleaved,
-                                bool normalized_integers) noexcept {
+                                PixelSampleType sample_type, bool normalized_integers,
+                                MutByteRef out_interleaved) noexcept {
     return planar_to_interleaved_impl<f64>(in_planar, row_stride_bytes, sample_type,
                                            out_interleaved, normalized_integers);
 }
 
 Error interleaved_to_planar_f32(ByteRef interleaved, usize width, usize height, usize channels,
                                 usize row_stride_bytes, PixelSampleType sample_type,
-                                MutVolRef<f32> out_planar, bool normalize_integers) noexcept {
+                                bool normalize_integers, MutVolRef<f32> out_planar) noexcept {
     return interleaved_to_planar_impl<f32>(interleaved, width, height, channels, row_stride_bytes,
                                            sample_type, out_planar, normalize_integers);
 }
 
 Error planar_f32_to_interleaved(VolRef<f32> in_planar, usize row_stride_bytes,
-                                PixelSampleType sample_type, MutByteRef out_interleaved,
-                                bool normalized_integers) noexcept {
+                                PixelSampleType sample_type, bool normalized_integers,
+                                MutByteRef out_interleaved) noexcept {
     return planar_to_interleaved_impl<f32>(in_planar, row_stride_bytes, sample_type,
                                            out_interleaved, normalized_integers);
 }

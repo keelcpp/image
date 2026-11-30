@@ -1,6 +1,7 @@
 #include "keel/image.h"
 
 #include "keel/algo.h"
+#include "keel/arena.h"
 #include "keel/math.h"
 #include "keel/static_array.h"
 
@@ -146,9 +147,9 @@ Result<Array<i32>> reducepoly_impl(ArrayRef<T> xs, ArrayRef<T> ys, f64 tolerance
 
 } // namespace
 
-f64 dice_coeff(ArrayRef<u8> a, ArrayRef<u8> b) noexcept {
+Result<f64> dice_coeff(ArrayRef<u8> a, ArrayRef<u8> b) noexcept {
     if (a.size() != b.size()) {
-        return kNaN;
+        return ErrorCode::InvalidArgument;
     }
     i64 inter = 0;
     i64 sum_a = 0;
@@ -164,9 +165,9 @@ f64 dice_coeff(ArrayRef<u8> a, ArrayRef<u8> b) noexcept {
     return (denom == 0) ? 1.0 : (2.0 * as<f64>(inter) / as<f64>(denom));
 }
 
-f64 jaccard_index(ArrayRef<u8> a, ArrayRef<u8> b) noexcept {
+Result<f64> jaccard_index(ArrayRef<u8> a, ArrayRef<u8> b) noexcept {
     if (a.size() != b.size()) {
-        return kNaN;
+        return ErrorCode::InvalidArgument;
     }
     i64 inter = 0;
     i64 uni = 0;
@@ -179,10 +180,9 @@ f64 jaccard_index(ArrayRef<u8> a, ArrayRef<u8> b) noexcept {
     return (uni == 0) ? 1.0 : (as<f64>(inter) / as<f64>(uni));
 }
 
-Error boundarymask_2d(MatRef<i64> labels, i32 conn, MutMatRef<u8> out) noexcept {
+Error boundarymask_2d(MatRef<i32> labels, i32 conn, MutMatRef<u8> out) noexcept {
     const usize height = labels.rows();
     const usize width = labels.cols();
-    const usize total = height * width;
     if (labels.empty() || out.rows() != height || out.cols() != width) {
         return Error{ErrorCode::InvalidArgument, 0};
     }
@@ -198,13 +198,13 @@ Error boundarymask_2d(MatRef<i64> labels, i32 conn, MutMatRef<u8> out) noexcept 
     const i32 k_cnt = (conn == 4) ? 4 : 8;
     const i32 h = as<i32>(height);
     const i32 w = as<i32>(width);
-    const i64* labels_col_major = labels.data();
+    const i32* labels_col_major = labels.data();
     u8* out_col_major = out.data();
 
     for (i32 c = 0; c < w; ++c) {
         for (i32 r = 0; r < h; ++r) {
             const usize idx = as<usize>(c) * height + as<usize>(r);
-            const i64 me = labels_col_major[idx];
+            const i32 me = labels_col_major[idx];
             if (me == 0) {
                 out_col_major[idx] = 0;
                 continue;
@@ -225,7 +225,6 @@ Error boundarymask_2d(MatRef<i64> labels, i32 conn, MutMatRef<u8> out) noexcept 
             out_col_major[idx] = is_bnd ? u8{1} : u8{0};
         }
     }
-    (void)total;
     return Error::ok();
 }
 
@@ -742,7 +741,7 @@ Result<Array<i32>> reducepoly(ArrayRef<f32> xs, ArrayRef<f32> ys, f64 tolerance,
     return reducepoly_impl<f32>(xs, ys, tolerance, alloc);
 }
 
-Result<u32> watershed_2d(MatRef<f64> img, i32 conn, MutMatRef<u32> out_labels, Allocator* alloc) {
+Result<i32> watershed_2d(MatRef<f64> img, i32 conn, MutMatRef<i32> out_labels, Allocator* alloc) {
     const usize height = img.rows();
     const usize width = img.cols();
     const usize total = height * width;
@@ -751,15 +750,16 @@ Result<u32> watershed_2d(MatRef<f64> img, i32 conn, MutMatRef<u32> out_labels, A
         return ErrorCode::InvalidArgument;
     }
     const f64* img_col_major = img.data();
-    u32* out_labels_col_major = out_labels.data();
-    fill(out_labels_col_major, out_labels_col_major + total, u32{0});
+    i32* out_labels_col_major = out_labels.data();
+    fill(out_labels_col_major, out_labels_col_major + total, i32{0});
     for (usize i = 0; i < total; ++i) {
         if (is_nan(img_col_major[i])) {
             return ErrorCode::InvalidArgument;
         }
     }
 
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     static constexpr i32 kDr8[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
     static constexpr i32 kDc8[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
     static constexpr i32 kDr4[4] = {-1, 1, 0, 0};
@@ -820,9 +820,12 @@ Result<u32> watershed_2d(MatRef<f64> img, i32 conn, MutMatRef<u32> out_labels, A
     }
 
     // Step 2: Label connected components of regmin in column-major order.
-    u32 num_basins = 0;
+    i32 num_basins = 0;
     for (usize i = 0; i < total; ++i) {
         if (regmin[i] && out_labels_col_major[i] == 0) {
+            if (num_basins == Limits<i32>::kMax) {
+                return ErrorCode::OutOfRange;
+            }
             ++num_basins;
             out_labels_col_major[i] = num_basins;
             q.clear();
@@ -892,7 +895,7 @@ Result<u32> watershed_2d(MatRef<f64> img, i32 conn, MutMatRef<u32> out_labels, A
         const usize curr = top.idx;
         const i32 r = as<i32>(curr % height);
         const i32 c = as<i32>(curr / height);
-        u32 single_label = 0;
+        i32 single_label = 0;
         bool multiple = false;
         for (i32 k = 0; k < k_cnt; ++k) {
             const i32 nr = r + dr[k];
@@ -900,7 +903,7 @@ Result<u32> watershed_2d(MatRef<f64> img, i32 conn, MutMatRef<u32> out_labels, A
             if (nr < 0 || nr >= hi || nc < 0 || nc >= wi) {
                 continue;
             }
-            const u32 nl = out_labels_col_major[as<usize>(nc) * height + as<usize>(nr)];
+            const i32 nl = out_labels_col_major[as<usize>(nc) * height + as<usize>(nr)];
             if (nl > 0) {
                 if (single_label == 0) {
                     single_label = nl;

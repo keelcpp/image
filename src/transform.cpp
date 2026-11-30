@@ -1,6 +1,7 @@
 #include "keel/image.h"
 
 #include "keel/algo.h"
+#include "keel/arena.h"
 #include "keel/fft.h"
 #include "keel/math.h"
 
@@ -34,15 +35,15 @@ constexpr f64 kSheppLogan[10][6] = {
     { 0.01,  0.023,  0.046,  0.06,  -0.605,     0.0},
 };
 
-void dct1d_makhoul(ArrayRef<f64> in, MutArrayRef<f64> out, MutArrayRef<f64> vbuf,
-                   MutArrayRef<c64> fbuf, ArrayRef<c64> twiddles) noexcept {
+Error dct1d_makhoul(ArrayRef<f64> in, MutArrayRef<f64> out, MutArrayRef<f64> vbuf,
+                    MutArrayRef<c64> fbuf, ArrayRef<c64> twiddles, Allocator* alloc) {
     const usize n = in.size();
     if (n == 0) {
-        return;
+        return Error::ok();
     }
     if (n == 1) {
         out[0] = in[0];
-        return;
+        return Error::ok();
     }
     const usize half_even = (n + 1) / 2;
     const usize half_odd = n / 2;
@@ -52,27 +53,30 @@ void dct1d_makhoul(ArrayRef<f64> in, MutArrayRef<f64> out, MutArrayRef<f64> vbuf
     for (usize k = 0; k < half_odd; ++k) {
         vbuf[n - 1 - k] = in[2 * k + 1];
     }
-    keel::fft::fft_1d_real(ArrayRef<f64>(vbuf.data(), n), MutArrayRef<c64>(fbuf.data(), n));
+    KEEL_TRY(keel::fft::fft_1d_real(ArrayRef<f64>(vbuf.data(), n), MutArrayRef<c64>(fbuf.data(), n),
+                                    alloc));
     for (usize k = 0; k < n; ++k) {
         const c64 prod = fbuf[k] * twiddles[k];
         out[k] = prod.re;
     }
+    return Error::ok();
 }
 
-void idct1d_makhoul(ArrayRef<f64> in, MutArrayRef<f64> out, MutArrayRef<c64> zbuf,
-                    MutArrayRef<c64> ibuf, ArrayRef<c64> twiddles) noexcept {
+Error idct1d_makhoul(ArrayRef<f64> in, MutArrayRef<f64> out, MutArrayRef<c64> zbuf,
+                     MutArrayRef<c64> ibuf, ArrayRef<c64> twiddles, Allocator* alloc) {
     const usize n = in.size();
     if (n == 0) {
-        return;
+        return Error::ok();
     }
     if (n == 1) {
         out[0] = in[0];
-        return;
+        return Error::ok();
     }
     for (usize k = 0; k < n; ++k) {
         zbuf[k] = c64{in[k] * twiddles[k].re, in[k] * twiddles[k].im};
     }
-    keel::fft::ifft_1d(ArrayRef<c64>(zbuf.data(), n), MutArrayRef<c64>(ibuf.data(), n));
+    KEEL_TRY(
+        keel::fft::ifft_1d(ArrayRef<c64>(zbuf.data(), n), MutArrayRef<c64>(ibuf.data(), n), alloc));
     const usize half_even = (n + 1) / 2;
     const usize half_odd = n / 2;
     for (usize k = 0; k < half_even; ++k) {
@@ -81,6 +85,7 @@ void idct1d_makhoul(ArrayRef<f64> in, MutArrayRef<f64> out, MutArrayRef<c64> zbu
     for (usize k = 0; k < half_odd; ++k) {
         out[2 * k + 1] = ibuf[n - 1 - k].re;
     }
+    return Error::ok();
 }
 
 void fill_dct_twiddles(usize n, bool inverse, MutArrayRef<c64> tw) noexcept {
@@ -119,9 +124,9 @@ usize wrap_shift(usize idx, i64 shift, usize dim) noexcept {
     return as<usize>(m);
 }
 
-void fft2_col_major(ArrayRef<c64> src, MutArrayRef<c64> dst, usize h, usize w,
-                    keel::fft::FftDirection dir) noexcept {
-    keel::fft::fft_2d(src, dst, h, w, keel::fft::FftStorageOrder::ColMajor, dir);
+Error fft2_col_major(ArrayRef<c64> src, MutArrayRef<c64> dst, usize h, usize w,
+                     keel::fft::FftDirection dir, Allocator* alloc) {
+    return keel::fft::fft_2d(MatRef<c64>(src, h, w), dir, MutMatRef<c64>(dst, h, w), alloc);
 }
 
 } // namespace
@@ -155,7 +160,8 @@ Error dct_2d(MatRef<f64> in, MutMatRef<f64> out, Allocator* alloc) {
     const usize total = in.size();
     const ArrayRef<f64> in_col_major(in.data(), total);
     MutArrayRef<f64> out_col_major(out.data(), total);
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     const usize max_dim = max(height, width);
     Array<f64> tmp(a);
     tmp.resize(total);
@@ -175,8 +181,9 @@ Error dct_2d(MatRef<f64> in, MutMatRef<f64> out, Allocator* alloc) {
     for (usize c = 0; c < width; ++c) {
         ArrayRef<f64> col_in(in_col_major.data() + c * height, height);
         MutArrayRef<f64> col_out(tmp.data() + c * height, height);
-        dct1d_makhoul(col_in, col_out, MutArrayRef<f64>(vbuf.data(), height),
-                      MutArrayRef<c64>(fbuf.data(), height), ArrayRef<c64>(tw.data(), height));
+        KEEL_TRY(dct1d_makhoul(col_in, col_out, MutArrayRef<f64>(vbuf.data(), height),
+                               MutArrayRef<c64>(fbuf.data(), height),
+                               ArrayRef<c64>(tw.data(), height), a));
     }
 
     // Pass 2: rows (length = width).
@@ -185,9 +192,11 @@ Error dct_2d(MatRef<f64> in, MutMatRef<f64> out, Allocator* alloc) {
         for (usize c = 0; c < width; ++c) {
             line_in[c] = tmp[c * height + r];
         }
-        dct1d_makhoul(ArrayRef<f64>(line_in.data(), width), MutArrayRef<f64>(line_out.data(), width),
-                      MutArrayRef<f64>(vbuf.data(), width), MutArrayRef<c64>(fbuf.data(), width),
-                      ArrayRef<c64>(tw.data(), width));
+        KEEL_TRY(dct1d_makhoul(ArrayRef<f64>(line_in.data(), width),
+                               MutArrayRef<f64>(line_out.data(), width),
+                               MutArrayRef<f64>(vbuf.data(), width),
+                               MutArrayRef<c64>(fbuf.data(), width),
+                               ArrayRef<c64>(tw.data(), width), a));
         for (usize c = 0; c < width; ++c) {
             out_col_major[c * height + r] = line_out[c];
         }
@@ -204,7 +213,8 @@ Error idct_2d(MatRef<f64> in, MutMatRef<f64> out, Allocator* alloc) {
     const usize total = in.size();
     const ArrayRef<f64> in_col_major(in.data(), total);
     MutArrayRef<f64> out_col_major(out.data(), total);
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     const usize max_dim = max(height, width);
     Array<f64> tmp(a);
     tmp.resize(total);
@@ -224,8 +234,9 @@ Error idct_2d(MatRef<f64> in, MutMatRef<f64> out, Allocator* alloc) {
     for (usize c = 0; c < width; ++c) {
         ArrayRef<f64> col_in(in_col_major.data() + c * height, height);
         MutArrayRef<f64> col_out(tmp.data() + c * height, height);
-        idct1d_makhoul(col_in, col_out, MutArrayRef<c64>(zbuf.data(), height),
-                       MutArrayRef<c64>(ibuf.data(), height), ArrayRef<c64>(tw.data(), height));
+        KEEL_TRY(idct1d_makhoul(col_in, col_out, MutArrayRef<c64>(zbuf.data(), height),
+                                MutArrayRef<c64>(ibuf.data(), height),
+                                ArrayRef<c64>(tw.data(), height), a));
     }
 
     // Pass 2: rows (length = width).
@@ -234,10 +245,11 @@ Error idct_2d(MatRef<f64> in, MutMatRef<f64> out, Allocator* alloc) {
         for (usize c = 0; c < width; ++c) {
             line_in[c] = tmp[c * height + r];
         }
-        idct1d_makhoul(ArrayRef<f64>(line_in.data(), width),
-                       MutArrayRef<f64>(line_out.data(), width),
-                       MutArrayRef<c64>(zbuf.data(), width), MutArrayRef<c64>(ibuf.data(), width),
-                       ArrayRef<c64>(tw.data(), width));
+        KEEL_TRY(idct1d_makhoul(ArrayRef<f64>(line_in.data(), width),
+                                MutArrayRef<f64>(line_out.data(), width),
+                                MutArrayRef<c64>(zbuf.data(), width),
+                                MutArrayRef<c64>(ibuf.data(), width),
+                                ArrayRef<c64>(tw.data(), width), a));
         for (usize c = 0; c < width; ++c) {
             out_col_major[c * height + r] = line_out[c];
         }
@@ -421,7 +433,8 @@ Error psf_to_otf(MatRef<f64> psf, MutMatRef<c64> out_otf, Allocator* alloc) {
     const usize out_w = out_otf.cols();
     const f64* psf_col_major = psf.data();
     MutArrayRef<c64> out_otf_col_major(out_otf.data(), out_otf.size());
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     const usize out_n = out_h * out_w;
     Array<c64> shifted(a);
     shifted.assign(out_n, c64{0.0, 0.0});
@@ -434,8 +447,8 @@ Error psf_to_otf(MatRef<f64> psf, MutMatRef<c64> out_otf, Allocator* alloc) {
             shifted[dst_c * out_h + dst_r] = c64{psf_col_major[c * in_h + r], 0.0};
         }
     }
-    fft2_col_major(shifted.as_ref(), out_otf_col_major, out_h, out_w,
-                   keel::fft::FftDirection::Forward);
+    KEEL_TRY(fft2_col_major(shifted.as_ref(), out_otf_col_major, out_h, out_w,
+                            keel::fft::FftDirection::Forward, a));
     return Error::ok();
 }
 
@@ -450,12 +463,13 @@ Error otf_to_psf(MatRef<c64> otf, MutMatRef<c64> out_psf, Allocator* alloc) {
     const usize out_w = out_psf.cols();
     const ArrayRef<c64> otf_col_major(otf.data(), otf.size());
     c64* out_psf_col_major = out_psf.data();
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     const usize in_n = in_h * in_w;
     Array<c64> inv(a);
     inv.resize(in_n);
-    fft2_col_major(otf_col_major, inv.as_mut_ref(), in_h, in_w,
-                   keel::fft::FftDirection::Inverse);
+    KEEL_TRY(fft2_col_major(otf_col_major, inv.as_mut_ref(), in_h, in_w,
+                            keel::fft::FftDirection::Inverse, a));
 
     const i64 shift_r = as<i64>(out_h / 2);
     const i64 shift_c = as<i64>(out_w / 2);
@@ -485,7 +499,8 @@ Error normxcorr2(MatRef<f64> templ, MatRef<f64> img, MutMatRef<f64> out, Allocat
     const ArrayRef<f64> templ_col_major(templ.data(), templ.size());
     const ArrayRef<f64> img_col_major(img.data(), img.size());
     MutArrayRef<f64> out_col_major(out.data(), out.size());
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     const usize tn = th * tw;
     const usize in_n = ih * iw;
 
@@ -527,17 +542,21 @@ Error normxcorr2(MatRef<f64> templ, MatRef<f64> img, MutMatRef<f64> out, Allocat
         }
     }
 
-    const usize half_n = keel::fft::rfft_2d_complex_count(fft_h, fft_w, keel::fft::FftStorageOrder::ColMajor);
+    const usize half_rows = fft_h / 2 + 1;
+    const usize half_n = half_rows * fft_w;
     Array<c64> fa_f(a);
     fa_f.resize(half_n);
     Array<c64> fb_f(a);
     fb_f.resize(half_n);
-    keel::fft::rfft_2d(pa.as_ref(), fa_f.as_mut_ref(), fft_h, fft_w, keel::fft::FftStorageOrder::ColMajor);
-    keel::fft::rfft_2d(pb.as_ref(), fb_f.as_mut_ref(), fft_h, fft_w, keel::fft::FftStorageOrder::ColMajor);
+    KEEL_TRY(keel::fft::rfft_2d(MatRef<f64>(pa.as_ref(), fft_h, fft_w),
+                                MutMatRef<c64>(fa_f.as_mut_ref(), half_rows, fft_w), a));
+    KEEL_TRY(keel::fft::rfft_2d(MatRef<f64>(pb.as_ref(), fft_h, fft_w),
+                                MutMatRef<c64>(fb_f.as_mut_ref(), half_rows, fft_w), a));
     for (usize i = 0; i < half_n; ++i) {
         fa_f[i] = fa_f[i] * fb_f[i];
     }
-    keel::fft::irfft_2d(fa_f.as_ref(), pb.as_mut_ref(), fft_h, fft_w, keel::fft::FftStorageOrder::ColMajor);
+    KEEL_TRY(keel::fft::irfft_2d(MatRef<c64>(fa_f.as_ref(), half_rows, fft_w),
+                                 MutMatRef<f64>(pb.as_mut_ref(), fft_h, fft_w), a));
 
     // 3. Denominator: exact local sums `sum_b` and `sum_b_sq` via 2D integral images.
     const usize h1 = ih + 1;
@@ -551,9 +570,9 @@ Error normxcorr2(MatRef<f64> templ, MatRef<f64> img, MutMatRef<f64> out, Allocat
     }
     Array<f64> sat_b2(a);
     sat_b2.resize(h1 * w1);
-    (void)integral_image_2d(img, MutMatRef<f64>(sat_b.as_mut_ref(), h1, w1));
-    (void)integral_image_2d(MatRef<f64>(b_sq.as_ref(), ih, iw),
-                            MutMatRef<f64>(sat_b2.as_mut_ref(), h1, w1));
+    KEEL_TRY(integral_image_2d(img, MutMatRef<f64>(sat_b.as_mut_ref(), h1, w1)));
+    KEEL_TRY(integral_image_2d(MatRef<f64>(b_sq.as_ref(), ih, iw),
+                               MutMatRef<f64>(sat_b2.as_mut_ref(), h1, w1)));
 
     auto rect_sum = [&](const Array<f64>& sat, usize r0, usize r1, usize c0,
                         usize c1) noexcept -> f64 {
@@ -714,7 +733,8 @@ Error deconvwnr_2d(MatRef<f64> img, MatRef<f64> psf, ArrayRef<f64> ncorr_col_maj
         return Error{ErrorCode::InvalidArgument, 0};
     }
 
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     Array<c64> h_otf(a);
     h_otf.resize(plane);
     KEEL_TRY(psf_to_otf(psf, MutMatRef<c64>(h_otf.as_mut_ref(), height, width), a));
@@ -732,8 +752,8 @@ Error deconvwnr_2d(MatRef<f64> img, MatRef<f64> psf, ArrayRef<f64> ncorr_col_maj
         for (usize i = 0; i < plane; ++i) {
             cbuf[i] = c64{ncorr_col_major[i], 0.0};
         }
-        fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
-                       keel::fft::FftDirection::Forward);
+        KEEL_TRY(fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
+                                keel::fft::FftDirection::Forward, a));
         for (usize i = 0; i < plane; ++i) {
             su[i] = sqrt(fbuf[i].re * fbuf[i].re + fbuf[i].im * fbuf[i].im);
         }
@@ -747,8 +767,8 @@ Error deconvwnr_2d(MatRef<f64> img, MatRef<f64> psf, ArrayRef<f64> ncorr_col_maj
         for (usize i = 0; i < plane; ++i) {
             cbuf[i] = c64{icorr_col_major[i], 0.0};
         }
-        fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
-                       keel::fft::FftDirection::Forward);
+        KEEL_TRY(fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
+                                keel::fft::FftDirection::Forward, a));
         for (usize i = 0; i < plane; ++i) {
             sx[i] = sqrt(fbuf[i].re * fbuf[i].re + fbuf[i].im * fbuf[i].im);
         }
@@ -757,8 +777,8 @@ Error deconvwnr_2d(MatRef<f64> img, MatRef<f64> psf, ArrayRef<f64> ncorr_col_maj
     for (usize i = 0; i < plane; ++i) {
         cbuf[i] = c64{img_col_major[i], 0.0};
     }
-    fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
-                   keel::fft::FftDirection::Forward);
+    KEEL_TRY(fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
+                            keel::fft::FftDirection::Forward, a));
 
     const f64 sqrt_eps = sqrt(Limits<f64>::kEpsilon);
     for (usize i = 0; i < plane; ++i) {
@@ -775,8 +795,8 @@ Error deconvwnr_2d(MatRef<f64> img, MatRef<f64> psf, ArrayRef<f64> ncorr_col_maj
         cbuf[i] = gk * fbuf[i];
     }
 
-    fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
-                   keel::fft::FftDirection::Inverse);
+    KEEL_TRY(fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
+                            keel::fft::FftDirection::Inverse, a));
     for (usize i = 0; i < plane; ++i) {
         out_col_major[i] = fbuf[i].re;
     }
@@ -799,7 +819,8 @@ Error edgetaper_2d(MatRef<f64> img, MatRef<f64> psf, MutMatRef<f64> out, Allocat
     const ArrayRef<f64> psf_col_major(psf.data(), psf.size());
     MutArrayRef<f64> out_col_major(out.data(), plane);
 
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     f64 img_min = Limits<f64>::infinity();
     f64 img_max = -Limits<f64>::infinity();
     for (usize i = 0; i < plane; ++i) {
@@ -811,7 +832,7 @@ Error edgetaper_2d(MatRef<f64> img, MatRef<f64> psf, MutMatRef<f64> out, Allocat
         }
     }
 
-    auto compute_beta = [&](bool along_rows, usize size_n) -> Array<f64> {
+    auto compute_beta = [&](bool along_rows, usize size_n) -> Result<Array<f64>> {
         const usize proj_len = along_rows ? psf_h : psf_w;
         Array<f64> proj(a);
         proj.assign(proj_len, 0.0);
@@ -836,7 +857,7 @@ Error edgetaper_2d(MatRef<f64> img, MatRef<f64> psf, MutMatRef<f64> out, Allocat
         }
         Array<c64> f_out(a);
         f_out.resize(l);
-        keel::fft::fft_1d_real(padded.as_ref(), f_out.as_mut_ref());
+        KEEL_TRY(keel::fft::fft_1d_real(padded.as_ref(), f_out.as_mut_ref(), a));
         Array<c64> z_in(a);
         z_in.resize(l);
         for (usize k = 0; k < l; ++k) {
@@ -844,7 +865,7 @@ Error edgetaper_2d(MatRef<f64> img, MatRef<f64> psf, MutMatRef<f64> out, Allocat
         }
         Array<c64> z_out(a);
         z_out.resize(l);
-        keel::fft::ifft_1d(z_in.as_ref(), z_out.as_mut_ref());
+        KEEL_TRY(keel::fft::ifft_1d(z_in.as_ref(), z_out.as_mut_ref(), a));
         Array<f64> beta(a);
         beta.resize(size_n);
         f64 zmax = 0.0;
@@ -863,8 +884,8 @@ Error edgetaper_2d(MatRef<f64> img, MatRef<f64> psf, MutMatRef<f64> out, Allocat
         return beta;
     };
 
-    Array<f64> beta_r = compute_beta(true, height);
-    Array<f64> beta_c = compute_beta(false, width);
+    KEEL_TRY_ASSIGN(Array<f64> beta_r, compute_beta(true, height));
+    KEEL_TRY_ASSIGN(Array<f64> beta_c, compute_beta(false, width));
 
     Array<c64> h_otf(a);
     h_otf.resize(plane);
@@ -877,13 +898,13 @@ Error edgetaper_2d(MatRef<f64> img, MatRef<f64> psf, MutMatRef<f64> out, Allocat
     for (usize i = 0; i < plane; ++i) {
         cbuf[i] = c64{img_col_major[i], 0.0};
     }
-    fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
-                   keel::fft::FftDirection::Forward);
+    KEEL_TRY(fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
+                            keel::fft::FftDirection::Forward, a));
     for (usize i = 0; i < plane; ++i) {
         cbuf[i] = fbuf[i] * h_otf[i];
     }
-    fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
-                   keel::fft::FftDirection::Inverse);
+    KEEL_TRY(fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
+                            keel::fft::FftDirection::Inverse, a));
 
     for (usize c = 0; c < width; ++c) {
         const f64 one_minus_bc = 1.0 - beta_c[c];
@@ -941,7 +962,8 @@ Result<f64> deconvreg_2d(MatRef<f64> img, MatRef<f64> psf, f64 noise_power, f64 
         return ErrorCode::InvalidArgument;
     }
 
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     Array<c64> h_otf(a);
     h_otf.resize(plane);
     KEEL_TRY(psf_to_otf(psf, MutMatRef<c64>(h_otf.as_mut_ref(), height, width), a));
@@ -972,8 +994,8 @@ Result<f64> deconvreg_2d(MatRef<f64> img, MatRef<f64> psf, f64 noise_power, f64 
     for (usize i = 0; i < plane; ++i) {
         cbuf[i] = c64{img_col_major[i], 0.0};
     }
-    fft2_col_major(cbuf.as_ref(), fi.as_mut_ref(), height, width,
-                   keel::fft::FftDirection::Forward);
+    KEEL_TRY(fft2_col_major(cbuf.as_ref(), fi.as_mut_ref(), height, width,
+                            keel::fft::FftDirection::Forward, a));
 
     const f64 seps = sqrt(Limits<f64>::kEpsilon);
     f64 lagra = lambda_lo;
@@ -1018,8 +1040,8 @@ Result<f64> deconvreg_2d(MatRef<f64> img, MatRef<f64> psf, f64 noise_power, f64 
 
     Array<c64> jc(a);
     jc.resize(plane);
-    fft2_col_major(cbuf.as_ref(), jc.as_mut_ref(), height, width,
-                   keel::fft::FftDirection::Inverse);
+    KEEL_TRY(fft2_col_major(cbuf.as_ref(), jc.as_mut_ref(), height, width,
+                            keel::fft::FftDirection::Inverse, a));
     for (usize i = 0; i < plane; ++i) {
         out_col_major[i] = jc[i].re;
     }

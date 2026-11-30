@@ -6,34 +6,44 @@
 
 namespace keel::image {
 
-f64 mse(ArrayRef<f64> a, ArrayRef<f64> b) noexcept {
-    const usize n = keel::min(a.size(), b.size());
-    if (n == 0) return 0.0;
+Result<f64> mse(ArrayRef<f64> a, ArrayRef<f64> b) noexcept {
+    if (a.empty() || a.size() != b.size()) {
+        return ErrorCode::InvalidArgument;
+    }
+    const usize n = a.size();
     f64 sum = 0.0;
     for (usize i = 0; i < n; ++i) {
+        if (keel::is_nan(a[i]) || keel::is_nan(b[i])) {
+            return ErrorCode::InvalidArgument;
+        }
         const f64 d = a[i] - b[i];
         sum += d * d;
     }
     return sum / as<f64>(n);
 }
 
-f64 mse(ArrayRef<c64> a, ArrayRef<c64> b) noexcept {
-    const usize n = keel::min(a.size(), b.size());
-    if (n == 0) return 0.0;
+Result<f64> mse(ArrayRef<c64> a, ArrayRef<c64> b) noexcept {
+    if (a.empty() || a.size() != b.size()) {
+        return ErrorCode::InvalidArgument;
+    }
+    const usize n = a.size();
     f64 sum = 0.0;
     for (usize i = 0; i < n; ++i) {
+        if (keel::is_nan(a[i].real()) || keel::is_nan(a[i].imag()) ||
+            keel::is_nan(b[i].real()) || keel::is_nan(b[i].imag())) {
+            return ErrorCode::InvalidArgument;
+        }
         const c64 d = a[i] - b[i];
         sum += d.real() * d.real() + d.imag() * d.imag();
     }
     return sum / as<f64>(n);
 }
 
-f64 psnr(ArrayRef<f64> a, ArrayRef<f64> b, f64 peak) noexcept {
-    if (!(peak > 0.0) || !keel::is_finite(peak)) return Limits<f64>::quiet_nan();
-    const usize n = keel::min(a.size(), b.size());
-    if (n == 0) return Limits<f64>::infinity();
-    const f64 m = mse(a, b);
-    if (keel::is_nan(m)) return Limits<f64>::quiet_nan();
+Result<f64> psnr(ArrayRef<f64> a, ArrayRef<f64> b, f64 peak) noexcept {
+    if (!(peak > 0.0) || !keel::is_finite(peak)) {
+        return ErrorCode::InvalidArgument;
+    }
+    KEEL_TRY_ASSIGN(const f64 m, mse(a, b));
     if (m == 0.0) return Limits<f64>::infinity();
     return 10.0 * keel::log10((peak * peak) / m);
 }
@@ -143,7 +153,7 @@ Result<f64> ssim(MatRef<f64> a, MatRef<f64> b, f64 dynamic_range, Allocator* all
     const usize total = a.size();
 
     f64 kernel_buf[11 * 11]{};
-    (void)gaussian_kernel_2d(1.5, MutMatRef<f64>(MutArrayRef<f64>(kernel_buf, 121u), 11u, 11u));
+    KEEL_TRY(gaussian_kernel_2d(1.5, MutMatRef<f64>(MutArrayRef<f64>(kernel_buf, 121u), 11u, 11u)));
     const MatRef<f64> kernel_view(ArrayRef<f64>(kernel_buf, 121u), 11u, 11u);
 
     ArenaTemp scratch = keel::get_scratch(alloc);
@@ -156,8 +166,8 @@ Result<f64> ssim(MatRef<f64> a, MatRef<f64> b, f64 dynamic_range, Allocator* all
     Array<f64> sb2(total, scratch.allocator());
     Array<f64> sab(total, scratch.allocator());
 
-    (void)correlate_2d_replicate(a, kernel_view, MutMatRef<f64>(mu_a.as_mut_ref(), height, width));
-    (void)correlate_2d_replicate(b, kernel_view, MutMatRef<f64>(mu_b.as_mut_ref(), height, width));
+    KEEL_TRY(correlate_2d_replicate(a, kernel_view, MutMatRef<f64>(mu_a.as_mut_ref(), height, width)));
+    KEEL_TRY(correlate_2d_replicate(b, kernel_view, MutMatRef<f64>(mu_b.as_mut_ref(), height, width)));
 
     const f64* a_ptr = a.data();
     const f64* b_ptr = b.data();
@@ -169,12 +179,12 @@ Result<f64> ssim(MatRef<f64> a, MatRef<f64> b, f64 dynamic_range, Allocator* all
         ab[i] = av * bv;
     }
 
-    (void)correlate_2d_replicate(MatRef<f64>(aa.as_ref(), height, width), kernel_view,
-                                 MutMatRef<f64>(sa2.as_mut_ref(), height, width));
-    (void)correlate_2d_replicate(MatRef<f64>(bb.as_ref(), height, width), kernel_view,
-                                 MutMatRef<f64>(sb2.as_mut_ref(), height, width));
-    (void)correlate_2d_replicate(MatRef<f64>(ab.as_ref(), height, width), kernel_view,
-                                 MutMatRef<f64>(sab.as_mut_ref(), height, width));
+    KEEL_TRY(correlate_2d_replicate(MatRef<f64>(aa.as_ref(), height, width), kernel_view,
+                                    MutMatRef<f64>(sa2.as_mut_ref(), height, width)));
+    KEEL_TRY(correlate_2d_replicate(MatRef<f64>(bb.as_ref(), height, width), kernel_view,
+                                    MutMatRef<f64>(sb2.as_mut_ref(), height, width)));
+    KEEL_TRY(correlate_2d_replicate(MatRef<f64>(ab.as_ref(), height, width), kernel_view,
+                                    MutMatRef<f64>(sab.as_mut_ref(), height, width)));
 
     constexpr f64 k1 = 0.01;
     constexpr f64 k2 = 0.03;

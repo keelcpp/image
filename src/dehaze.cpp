@@ -1,5 +1,6 @@
 #include "keel/image.h"
 
+#include "keel/arena.h"
 #include "keel/math.h"
 
 namespace keel::image {
@@ -367,28 +368,31 @@ Error guided_filter_gray(MatRef<f64> img, MatRef<f64> guide, i32 nhood, f64 eps,
     const f64* img_col_major = img.data();
     f64* out_col_major = out.data();
 
-    Array<f64> ii(n, 0.0, alloc);
-    Array<f64> ip(n, 0.0, alloc);
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* sa = scratch.allocator();
+
+    Array<f64> ii(n, 0.0, sa);
+    Array<f64> ip(n, 0.0, sa);
     for (usize i = 0; i < n; ++i) {
         ii[i] = g[i] * g[i];
         ip[i] = g[i] * img_col_major[i];
     }
 
-    Array<f64> mean_i(n, 0.0, alloc);
-    Array<f64> mean_p(n, 0.0, alloc);
-    Array<f64> corr_i(n, 0.0, alloc);
-    Array<f64> corr_ip(n, 0.0, alloc);
-    (void)box_filter_2d_replicate(g_mat, nhood, MutMatRef<f64>(mean_i.as_mut_ref(), height, width),
-                                  alloc);
-    (void)box_filter_2d_replicate(img, nhood, MutMatRef<f64>(mean_p.as_mut_ref(), height, width),
-                                  alloc);
-    (void)box_filter_2d_replicate(MatRef<f64>(ii.as_ref(), height, width), nhood,
-                                  MutMatRef<f64>(corr_i.as_mut_ref(), height, width), alloc);
-    (void)box_filter_2d_replicate(MatRef<f64>(ip.as_ref(), height, width), nhood,
-                                  MutMatRef<f64>(corr_ip.as_mut_ref(), height, width), alloc);
+    Array<f64> mean_i(n, 0.0, sa);
+    Array<f64> mean_p(n, 0.0, sa);
+    Array<f64> corr_i(n, 0.0, sa);
+    Array<f64> corr_ip(n, 0.0, sa);
+    KEEL_TRY(box_filter_2d_replicate(g_mat, nhood,
+                                     MutMatRef<f64>(mean_i.as_mut_ref(), height, width), sa));
+    KEEL_TRY(box_filter_2d_replicate(img, nhood,
+                                     MutMatRef<f64>(mean_p.as_mut_ref(), height, width), sa));
+    KEEL_TRY(box_filter_2d_replicate(MatRef<f64>(ii.as_ref(), height, width), nhood,
+                                     MutMatRef<f64>(corr_i.as_mut_ref(), height, width), sa));
+    KEEL_TRY(box_filter_2d_replicate(MatRef<f64>(ip.as_ref(), height, width), nhood,
+                                     MutMatRef<f64>(corr_ip.as_mut_ref(), height, width), sa));
 
-    Array<f64> a_buf(n, 0.0, alloc);
-    Array<f64> b_buf(n, 0.0, alloc);
+    Array<f64> a_buf(n, 0.0, sa);
+    Array<f64> b_buf(n, 0.0, sa);
     for (usize i = 0; i < n; ++i) {
         const f64 m_i = mean_i[i];
         const f64 m_p = mean_p[i];
@@ -400,12 +404,12 @@ Error guided_filter_gray(MatRef<f64> img, MatRef<f64> guide, i32 nhood, f64 eps,
         b_buf[i] = m_p - a * m_i;
     }
 
-    Array<f64> mean_a(n, 0.0, alloc);
-    Array<f64> mean_b(n, 0.0, alloc);
-    (void)box_filter_2d_replicate(MatRef<f64>(a_buf.as_ref(), height, width), nhood,
-                                  MutMatRef<f64>(mean_a.as_mut_ref(), height, width), alloc);
-    (void)box_filter_2d_replicate(MatRef<f64>(b_buf.as_ref(), height, width), nhood,
-                                  MutMatRef<f64>(mean_b.as_mut_ref(), height, width), alloc);
+    Array<f64> mean_a(n, 0.0, sa);
+    Array<f64> mean_b(n, 0.0, sa);
+    KEEL_TRY(box_filter_2d_replicate(MatRef<f64>(a_buf.as_ref(), height, width), nhood,
+                                     MutMatRef<f64>(mean_a.as_mut_ref(), height, width), sa));
+    KEEL_TRY(box_filter_2d_replicate(MatRef<f64>(b_buf.as_ref(), height, width), nhood,
+                                     MutMatRef<f64>(mean_b.as_mut_ref(), height, width), sa));
 
     for (usize i = 0; i < n; ++i) {
         out_col_major[i] = mean_a[i] * g[i] + mean_b[i];
@@ -477,8 +481,8 @@ Error dehaze(VolRef<f32> in_planar, const DehazeOptionsF32& opts, MutVolRef<f32>
         Array<f64> t_out(npix, 0.0, alloc);
         for (usize i = 0; i < npix; ++i) t_in[i] = as<f64>(1.0f - mp[i]);
         const MatRef<f64> t_in_m(t_in.as_ref(), height, width);
-        (void)guided_filter_gray(t_in_m, t_in_m, 5, 0.01,
-                                 MutMatRef<f64>(t_out.as_mut_ref(), height, width), alloc);
+        KEEL_TRY(guided_filter_gray(t_in_m, t_in_m, 5, 0.01,
+                                    MutMatRef<f64>(t_out.as_mut_ref(), height, width), alloc));
         for (usize i = 0; i < npix; ++i) {
             tmap[i] = clamp(as<f32>(t_out[i]), 0.0f, 1.0f);
         }
@@ -523,9 +527,9 @@ Error dehaze(VolRef<f32> in_planar, const DehazeOptionsF32& opts, MutVolRef<f32>
         i32 radius = as<i32>(ceil(as<f64>(min(height, width)) / 50.0));
         if (radius < 1) radius = 1;
         const i32 nhood = 2 * radius + 1;
-        (void)guided_filter_gray(MatRef<f64>(t_in.as_ref(), height, width),
-                                 MatRef<f64>(guide.as_ref(), height, width), nhood, 1e-4,
-                                 MutMatRef<f64>(t_out.as_mut_ref(), height, width), alloc);
+        KEEL_TRY(guided_filter_gray(MatRef<f64>(t_in.as_ref(), height, width),
+                                    MatRef<f64>(guide.as_ref(), height, width), nhood, 1e-4,
+                                    MutMatRef<f64>(t_out.as_mut_ref(), height, width), alloc));
         for (usize i = 0; i < npix; ++i) {
             tmap[i] = clamp(as<f32>(t_out[i]), 0.0f, 1.0f);
         }

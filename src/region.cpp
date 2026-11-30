@@ -1,6 +1,7 @@
 #include "keel/image.h"
 
 #include "keel/algo.h"
+#include "keel/arena.h"
 #include "keel/math.h"
 
 namespace keel::image {
@@ -730,12 +731,14 @@ Error bwselect_2d(MatRef<u8> bw, ArrayRef<i32> seed_rows, ArrayRef<i32> seed_col
     const usize height = bw.rows();
     const usize width = bw.cols();
     const usize total = height * width;
-    if (bw.empty() || out.rows() != height || out.cols() != width) {
+    if (bw.empty() || out.rows() != height || out.cols() != width ||
+        seed_rows.size() != seed_cols.size()) {
         return Error{ErrorCode::InvalidArgument, 0};
     }
     u8* out_col_major = out.data();
     fill(out_col_major, out_col_major + total, u8{0});
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     Array<i32> labels(a);
     labels.resize(total);
     KEEL_TRY_ASSIGN(const i32 num_k,
@@ -746,7 +749,7 @@ Error bwselect_2d(MatRef<u8> bw, ArrayRef<i32> seed_rows, ArrayRef<i32> seed_col
 
     const i32 h = as<i32>(height);
     const i32 w = as<i32>(width);
-    const usize n_seed = min(seed_rows.size(), seed_cols.size());
+    const usize n_seed = seed_rows.size();
     Array<u8> keep(a);
     keep.assign(as<usize>(num_k) + 1, u8{0});
     for (usize s = 0; s < n_seed; ++s) {
@@ -948,23 +951,28 @@ Result<BoundariesResult> bwboundaries_2d(MatRef<u8> bw, i32 conn, MutMatRef<i32>
     return res;
 }
 
-f64 region_perimeter_2d(MatRef<i32> labels, i32 label, i32 start_row, i32 start_col,
-                        Allocator* alloc) {
+Result<f64> region_perimeter_2d(MatRef<i32> labels, i32 label, i32 start_row, i32 start_col,
+                                Allocator* alloc) {
     const usize height = labels.rows();
     const usize width = labels.cols();
     const i32 h = as<i32>(height);
     const i32 w = as<i32>(width);
-    if (labels.empty() || start_row < 0 || start_row >= h || start_col < 0 || start_col >= w) {
-        return 0.0;
+    if (labels.empty() || label <= 0 || start_row < 0 || start_row >= h || start_col < 0 ||
+        start_col >= w) {
+        return ErrorCode::InvalidArgument;
     }
     const i32* labels_col_major = labels.data();
+    if (labels_col_major[as<usize>(start_col) * height + as<usize>(start_row)] != label) {
+        return ErrorCode::InvalidArgument;
+    }
     static constexpr i32 kDr8[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
     static constexpr i32 kDc8[8] = {0, 1, 1, 1, 0, -1, -1, -1};
     auto fg = [&](i32 r, i32 c) noexcept -> bool {
         return r >= 0 && r < h && c >= 0 && c < w &&
                labels_col_major[as<usize>(c) * height + as<usize>(r)] == label;
     };
-    Allocator* a = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
     Array<i32> br(a);
     Array<i32> bc(a);
     br.reserve(64);
@@ -1025,23 +1033,26 @@ f64 region_perimeter_2d(MatRef<i32> labels, i32 label, i32 start_row, i32 start_
     return 0.980 * as<f64>(ne) + 1.406 * as<f64>(no) - 0.091 * as<f64>(nc);
 }
 
-Result<Array<RegionProps2D>> region_props_2d(MatRef<i32> labels, i32 num_labels, u32 prop_flags,
-                                             Allocator* alloc) {
+Result<Array<RegionProps2D>> region_props_2d(MatRef<i32> labels, i32 num_labels,
+                                             RegionPropFlags prop_flags, Allocator* alloc) {
     const usize height = labels.rows();
     const usize width = labels.cols();
     if (labels.empty() || num_labels < 0) {
         return ErrorCode::InvalidArgument;
     }
-    Allocator* a = alloc ? alloc : default_allocator();
-    Array<RegionProps2D> out_props(a);
+    Allocator* out_alloc = alloc ? alloc : default_allocator();
+    Array<RegionProps2D> out_props(out_alloc);
     if (num_labels == 0) {
         return out_props;
     }
     const usize k_cnt = as<usize>(num_labels);
     out_props.resize(k_cnt);
 
-    const bool need_moments = (prop_flags & kRegionPropEllipse) != 0;
-    const bool need_perim = (prop_flags & kRegionPropPerimeter) != 0;
+    const bool need_moments = (prop_flags & RegionPropFlags::Ellipse) != RegionPropFlags::Basic;
+    const bool need_perim = (prop_flags & RegionPropFlags::Perimeter) != RegionPropFlags::Basic;
+
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
 
     Array<f64> sum_x(a);
     sum_x.assign(k_cnt, 0.0);
@@ -1121,8 +1132,9 @@ Result<Array<RegionProps2D>> region_props_2d(MatRef<i32> labels, i32 num_labels,
             p.extent = (bba > 0.0) ? (n / bba) : 0.0;
         }
         if (need_perim && p.area > 0 && first_r[idx] >= 0) {
-            p.perimeter =
-                region_perimeter_2d(labels, as<i32>(idx + 1), first_r[idx], first_c[idx], a);
+            KEEL_TRY_ASSIGN(
+                p.perimeter,
+                region_perimeter_2d(labels, as<i32>(idx + 1), first_r[idx], first_c[idx], alloc));
         }
         if (need_moments && n > 0.0) {
             const f64 xbar = p.centroid_x;

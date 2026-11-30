@@ -137,10 +137,14 @@ void test_raster_bridge() {
     Array<f32> planar32(2 * 3 * 3, 0.0f);
     CHECK(im::image_to_planar_f32(view, mvref(planar32, 2, 3, 3)).is_ok());
     Array<u8> raw32_out(18, u8{0});
-    CHECK(im::planar_f32_to_interleaved(vref(planar32, 2, 3, 3), 0, im::PixelSampleType::U8,
-                                        raw32_out.as_mut_ref(), true)
+    CHECK(im::planar_f32_to_interleaved(vref(planar32, 2, 3, 3), 0, im::PixelSampleType::U8, true,
+                                        raw32_out.as_mut_ref())
               .is_ok());
     CHECK(raw32_out[0] == 255 && raw32_out[9] == 50 && raw32_out[17] == 255);
+    auto rt32_res =
+        im::planar_f32_to_image<MockImage>(vref(planar32, 2, 3, 3), im::PixelSampleType::U8, true);
+    CHECK(rt32_res.is_ok() && rt32_res.value().pixels[0] == 255 &&
+          rt32_res.value().pixels[17] == 255);
 }
 
 void test_color() {
@@ -200,10 +204,12 @@ void test_color() {
 void test_quality() {
     const f64 a[4] = {0.2, 0.4, 0.6, 0.8};
     const f64 b[4] = {0.2, 0.5, 0.6, 0.7};
-    CHECK_NEAR(img::mse(a, a), 0.0, 1e-15);
-    CHECK_NEAR(img::mse(a, b), 0.005, 1e-15);
-    CHECK(keel::is_inf(img::psnr(a, a, 1.0)));
-    CHECK_NEAR(img::psnr(a, b, 1.0), 10.0 * keel::log10(1.0 / 0.005), 1e-12);
+    CHECK_NEAR(img::mse(a, a).value(), 0.0, 1e-15);
+    CHECK_NEAR(img::mse(a, b).value(), 0.005, 1e-15);
+    CHECK(keel::is_inf(img::psnr(a, a, 1.0).value()));
+    CHECK_NEAR(img::psnr(a, b, 1.0).value(), 10.0 * keel::log10(1.0 / 0.005), 1e-12);
+    CHECK(img::mse(ArrayRef<f64>(a, 3), ArrayRef<f64>(b, 4)).error().code ==
+          ErrorCode::InvalidArgument);
 
     CHECK_NEAR(img::mean2(a), 0.5, 1e-15);
     CHECK_NEAR(img::std2(a), keel::sqrt(0.2 / 3.0), 1e-14);
@@ -584,8 +590,8 @@ void test_contrast() {
     f64 w_out[6]{};
     CHECK(im::wcodemat(mref(w_in, 2, 3), 4, im::WcodematMode::Mat, true, mmref(w_out, 2, 3))
               .is_ok());
-    CHECK_NEAR(w_out[0], 1.0, 1e-12);
-    CHECK_NEAR(w_out[5], 4.0, 1e-12);
+    CHECK_NEAR(w_out[0], 0.0, 1e-12);
+    CHECK_NEAR(w_out[5], 3.0, 1e-12);
 }
 
 void test_morph() {
@@ -720,6 +726,19 @@ void test_filter() {
     CHECK(im::stdfilt_2d(mref(img, 16, 16), mref(dom, 3, 3), mmref(out, 16, 16)).is_ok());
     CHECK_NEAR(out[2 * 16 + 2], 0.0, 1e-12);
     CHECK(out[8 * 16 + 8] > 20.0);
+
+    // 0-based ordfilt2_2d: nth == 0 (min), nth == 8 (max), nth == 9 (OOB)
+    CHECK(im::ordfilt2_2d(mref(img, 16, 16), 0, mref(dom, 3, 3), {}, im::PadMode::Replicate, 0.0,
+                          mmref(out, 16, 16))
+              .is_ok());
+    CHECK_NEAR(out[8 * 16 + 8], 10.0, 1e-12);
+    CHECK(im::ordfilt2_2d(mref(img, 16, 16), 8, mref(dom, 3, 3), {}, im::PadMode::Replicate, 0.0,
+                          mmref(out, 16, 16))
+              .is_ok());
+    CHECK_NEAR(out[8 * 16 + 8], 100.0, 1e-12);
+    CHECK(im::ordfilt2_2d(mref(img, 16, 16), 9, mref(dom, 3, 3), {}, im::PadMode::Replicate, 0.0,
+                          mmref(out, 16, 16))
+              .code == ErrorCode::InvalidArgument);
 
     const auto w_noise =
         im::wiener2_2d(mref(img, 16, 16), 3, 3, keel::Limits<f64>::quiet_nan(), mmref(out, 16, 16));
@@ -878,7 +897,8 @@ void test_region() {
     CHECK(bnd.value().offsets[2] - bnd.value().offsets[1] == 1);
 
     const auto props_res = im::region_props_2d(
-        mref(labels, 6, 6), num_k, im::kRegionPropEllipse | im::kRegionPropPerimeter);
+        mref(labels, 6, 6), num_k,
+        im::RegionPropFlags::Ellipse | im::RegionPropFlags::Perimeter);
     CHECK(props_res.is_ok());
     const auto& props = props_res.value();
     CHECK(props.size() == 2);
@@ -984,8 +1004,10 @@ void test_features_and_segment() {
     // 4. Segmentation: dice/jaccard, regionfill, 0-based poly2mask, graydist, reducepoly, watershed
     const u8 ma[4] = {1, 1, 0, 0};
     const u8 mb[4] = {1, 0, 1, 0};
-    CHECK_NEAR(im::dice_coeff(ma, mb), 0.5, 1e-12);
-    CHECK_NEAR(im::jaccard_index(ma, mb), 1.0 / 3.0, 1e-12);
+    CHECK_NEAR(im::dice_coeff(ma, mb).value(), 0.5, 1e-12);
+    CHECK_NEAR(im::jaccard_index(ma, mb).value(), 1.0 / 3.0, 1e-12);
+    CHECK(im::dice_coeff(ArrayRef<u8>(ma, 3), ArrayRef<u8>(mb, 4)).error().code ==
+          ErrorCode::InvalidArgument);
 
     keel::Array<f64> hole_img(5 * 5, 10.0), hole_out(5 * 5, 0.0);
     hole_img[2 * 5 + 2] = 0.0;
@@ -1019,9 +1041,11 @@ void test_features_and_segment() {
     keel::Array<f64> ws_in(7 * 7, 10.0);
     ws_in[1 * 7 + 3] = 0.0;
     ws_in[5 * 7 + 3] = 0.0;
-    keel::Array<u32> ws_lab(7 * 7, u32{0});
+    keel::Array<i32> ws_lab(7 * 7, i32{0});
     const auto nbasins = im::watershed_2d(mref(ws_in, 7, 7), 8, mmref(ws_lab, 7, 7));
     CHECK(nbasins.is_ok() && nbasins.value() == 2);
+    keel::Array<u8> ws_bnd(7 * 7, u8{0});
+    CHECK(im::boundarymask_2d(mref(ws_lab, 7, 7), 8, mmref(ws_bnd, 7, 7)).is_ok());
 
     // 5. Wide-RGB BT.2020 / BT.2100 + palette helpers
     const u16 wr[2] = {64, 940};
@@ -1154,18 +1178,18 @@ void test_hardening_regressions() {
         }
     }
 
-    // 7. wcodemat multi-page row/col encoding
+    // 7. wcodemat multi-page row/col encoding (0-based 0..nb-1)
     {
         f64 x[8] = {1, 2, 3, 4, 10, 20, 30, 40};
         f64 out[8]{};
         CHECK(im::wcodemat(vref(x, 2, 2, 2), 16, im::WcodematMode::Row, false, mvref(out, 2, 2, 2))
                   .is_ok());
-        CHECK_NEAR(out[4], 1.0, 1e-12);
-        CHECK_NEAR(out[6], 16.0, 1e-12);
+        CHECK_NEAR(out[4], 0.0, 1e-12);
+        CHECK_NEAR(out[6], 15.0, 1e-12);
         CHECK(im::wcodemat(vref(x, 2, 2, 2), 16, im::WcodematMode::Col, false, mvref(out, 2, 2, 2))
                   .is_ok());
-        CHECK_NEAR(out[4], 1.0, 1e-12);
-        CHECK_NEAR(out[5], 16.0, 1e-12);
+        CHECK_NEAR(out[4], 0.0, 1e-12);
+        CHECK_NEAR(out[5], 15.0, 1e-12);
     }
 
     // 8. clahe_2d with clip_limit == 0.0 must terminate cleanly
@@ -1365,8 +1389,8 @@ void dump_reference_outputs() {
             b[i] = a[i] * 0.9 + 0.05;
         }
         const f64 qv[5] = {
-            im::mse(a.as_ref(), b.as_ref()),
-            im::psnr(a.as_ref(), b.as_ref(), 1.0),
+            im::mse(a.as_ref(), b.as_ref()).value(),
+            im::psnr(a.as_ref(), b.as_ref(), 1.0).value(),
             im::mean2(a.as_ref()),
             im::std2(a.as_ref()),
             im::ssim(mref(a, 16, 16), mref(b, 16, 16), 1.0).value(),
@@ -1672,9 +1696,10 @@ void dump_reference_outputs() {
         (void)im::bwdist_euclidean_2d(mref(bw, 5, 5), mmref(dist, 5, 5));
         dump_ref_vec("bwdist", dist);
 
-        const auto props = im::region_props_2d(mref(lab, 5, 5), nlab,
-                                               im::kRegionPropEllipse | im::kRegionPropPerimeter)
-                               .value();
+        const auto props =
+            im::region_props_2d(mref(lab, 5, 5), nlab,
+                                im::RegionPropFlags::Ellipse | im::RegionPropFlags::Perimeter)
+                .value();
         if (!props.empty()) {
             const auto& p = props[0];
             const f64 pv[8] = {
