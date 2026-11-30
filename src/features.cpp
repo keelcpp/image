@@ -1,5 +1,6 @@
 #include "keel/image.h"
 
+#include "image_kernels.h"
 #include "keel/algo.h"
 #include "keel/arena.h"
 #include "keel/math.h"
@@ -104,91 +105,85 @@ Error canny_edge_2d(MatRef<f64> img, f64 high_frac_in, MutMatRef<u8> out, Alloca
 
     Array<f64> mag(a);
     mag.resize(total);
-    f64 max_mag = 0.0;
-    for (usize i = 0; i < total; ++i) {
-        const f64 m = sqrt(gx[i] * gx[i] + gy[i] * gy[i]);
-        mag[i] = m;
-        if (m > max_mag) {
-            max_mag = m;
-        }
-    }
+    const f64 max_mag = detail::canny_grad_mag_f64(gx.data(), gy.data(), mag.data(), total);
     if (max_mag <= 0.0) {
         return Error::ok();
-    }
-
-    auto at = [&](usize r, usize c) noexcept -> f64 { return mag[c * height + r]; };
-
-    Array<f64> nms(a);
-    nms.assign(total, 0.0);
-    for (usize c = 1; c + 1 < width; ++c) {
-        for (usize r = 1; r + 1 < height; ++r) {
-            const usize i = c * height + r;
-            const f64 m = mag[i];
-            if (m <= 0.0) {
-                continue;
-            }
-            const f64 gxv = gx[i];
-            const f64 gyv = gy[i];
-            const f64 agx = abs(gxv);
-            const f64 agy = abs(gyv);
-            f64 mf = 0.0;
-            f64 mb = 0.0;
-            if (agx >= agy) {
-                const f64 w = (agx > 0.0) ? (agy / agx) : 0.0;
-                if (gxv * gyv >= 0.0) {
-                    mf = (1.0 - w) * at(r, c + 1) + w * at(r + 1, c + 1);
-                    mb = (1.0 - w) * at(r, c - 1) + w * at(r - 1, c - 1);
-                } else {
-                    mf = (1.0 - w) * at(r, c + 1) + w * at(r - 1, c + 1);
-                    mb = (1.0 - w) * at(r, c - 1) + w * at(r + 1, c - 1);
-                }
-            } else {
-                const f64 w = (agy > 0.0) ? (agx / agy) : 0.0;
-                if (gxv * gyv >= 0.0) {
-                    mf = (1.0 - w) * at(r + 1, c) + w * at(r + 1, c + 1);
-                    mb = (1.0 - w) * at(r - 1, c) + w * at(r - 1, c - 1);
-                } else {
-                    mf = (1.0 - w) * at(r + 1, c) + w * at(r + 1, c - 1);
-                    mb = (1.0 - w) * at(r - 1, c) + w * at(r - 1, c + 1);
-                }
-            }
-            if (m >= mf && m >= mb) {
-                nms[i] = m;
-            }
-        }
     }
 
     const f64 high_frac = (is_nan(high_frac_in) || high_frac_in <= 0.0) ? 0.2 : high_frac_in;
     const f64 high_t = high_frac * max_mag;
     const f64 low_t = 0.4 * high_t;
 
-    Array<usize> stack(a);
-    stack.reserve(total / 8 + 1);
-    for (usize i = 0; i < total; ++i) {
-        if (nms[i] >= high_t) {
-            out_data[i] = 1;
-            stack.push_back(i);
+    auto at = [&](usize r, usize c) noexcept -> f64 { return mag[c * height + r]; };
+
+    Array<u8> weak(a);
+    weak.assign(total, u8{0});
+    struct EdgePix {
+        i32 r;
+        i32 c;
+    };
+    Array<EdgePix> stack(a);
+    stack.reserve(total / 16 + 1);
+
+    for (usize c = 1; c + 1 < width; ++c) {
+        const usize col_off = c * height;
+        for (usize r = 1; r + 1 < height; ++r) {
+            const usize i = col_off + r;
+            const f64 m = mag[i];
+            if (m < low_t) {
+                continue;
+            }
+            const f64 gxv = gx[i];
+            const f64 gyv = gy[i];
+            const f64 agx = abs(gxv);
+            const f64 agy = abs(gyv);
+            bool peak = false;
+            const bool same_sign = (gxv * gyv >= 0.0);
+            if (agx >= agy) {
+                const f64 a1 = at(r, c + 1);
+                const f64 b1 = at(r, c - 1);
+                const f64 a2 = same_sign ? at(r + 1, c + 1) : at(r - 1, c + 1);
+                const f64 b2 = same_sign ? at(r - 1, c - 1) : at(r + 1, c - 1);
+                const f64 lhs = m * agx;
+                const f64 d = agx - agy;
+                peak = (lhs >= d * a1 + agy * a2) && (lhs >= d * b1 + agy * b2);
+            } else {
+                const f64 a1 = at(r + 1, c);
+                const f64 b1 = at(r - 1, c);
+                const f64 a2 = same_sign ? at(r + 1, c + 1) : at(r + 1, c - 1);
+                const f64 b2 = same_sign ? at(r - 1, c - 1) : at(r - 1, c + 1);
+                const f64 lhs = m * agy;
+                const f64 d = agy - agx;
+                peak = (lhs >= d * a1 + agx * a2) && (lhs >= d * b1 + agx * b2);
+            }
+            if (peak) {
+                if (m >= high_t) {
+                    out_data[i] = u8{1};
+                    stack.push_back(EdgePix{as<i32>(r), as<i32>(c)});
+                } else {
+                    weak[i] = u8{1};
+                }
+            }
         }
     }
+
     static constexpr i32 kDr8[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
     static constexpr i32 kDc8[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
     const i32 h = as<i32>(height);
     const i32 w = as<i32>(width);
     while (!stack.empty()) {
-        const usize p = stack.back();
+        const EdgePix p = stack.back();
         stack.pop_back();
-        const i32 r = as<i32>(p % height);
-        const i32 c = as<i32>(p / height);
         for (i32 k = 0; k < 8; ++k) {
-            const i32 nr = r + kDr8[k];
-            const i32 nc = c + kDc8[k];
+            const i32 nr = p.r + kDr8[k];
+            const i32 nc = p.c + kDc8[k];
             if (nr < 0 || nr >= h || nc < 0 || nc >= w) {
                 continue;
             }
             const usize q = as<usize>(nc) * height + as<usize>(nr);
-            if (!out_data[q] && nms[q] >= low_t) {
-                out_data[q] = 1;
-                stack.push_back(q);
+            if (!out_data[q] && weak[q] != u8{0}) {
+                out_data[q] = u8{1};
+                stack.push_back(EdgePix{nr, nc});
             }
         }
     }
@@ -528,6 +523,21 @@ Error edge_2d(MatRef<f64> img, EdgeMethod method, f64 thresh, MutMatRef<u8> out,
         out_col_major[i] = (gmag[i] > th) ? u8{1} : u8{0};
     }
     return Error::ok();
+}
+
+Error edge_2d(MatRef<u8> img, EdgeMethod method, f64 thresh, MutMatRef<u8> out, Allocator* alloc) {
+    const usize height = img.rows();
+    const usize width = img.cols();
+    const usize total = height * width;
+    if (img.empty() || out.rows() != height || out.cols() != width) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
+    Array<f64> img_f64(a);
+    img_f64.resize(total);
+    detail::u8_to_f64(img.data(), img_f64.data(), total);
+    return edge_2d(MatRef<f64>(img_f64.as_ref(), height, width), method, thresh, out, a);
 }
 
 Error cornermetric_2d(MatRef<f64> unit_img, CornerMethod method, f64 sensitivity_factor,

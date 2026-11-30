@@ -1330,6 +1330,246 @@ void test_hardening_regressions() {
     }
 }
 
+void test_simd_and_fast_paths() {
+    // 1. rgb_to_gray_planar (u8, u16, i16, f32, f64) over SIMD + tail lengths
+    {
+        constexpr usize kN = 137;
+        Array<u8> ru8(kN), gu8(kN), bu8(kN), ou8(kN);
+        Array<u16> ru16(kN), gu16(kN), bu16(kN), ou16(kN);
+        Array<i16> ri16(kN), gi16(kN), bi16(kN), oi16(kN);
+        Array<f32> rf32(kN), gf32(kN), bf32(kN), of32(kN);
+        Array<f64> rf64(kN), gf64(kN), bf64(kN), of64(kN);
+        for (usize i = 0; i < kN; ++i) {
+            ru8[i] = as<u8>((i * 37u + 11u) & 255u);
+            gu8[i] = as<u8>((i * 73u + 53u) & 255u);
+            bu8[i] = as<u8>((i * 19u + 97u) & 255u);
+
+            ru16[i] = as<u16>((i * 997u + 13u) & 65535u);
+            gu16[i] = as<u16>((i * 2011u + 29u) & 65535u);
+            bu16[i] = as<u16>((i * 4093u + 41u) & 65535u);
+
+            ri16[i] = as<i16>(as<i32>((i * 1777u) & 65535u) - 32768);
+            gi16[i] = as<i16>(as<i32>((i * 3313u) & 65535u) - 32768);
+            bi16[i] = as<i16>(as<i32>((i * 5107u) & 65535u) - 32768);
+
+            rf64[i] = as<f64>(ru8[i]) / 255.0;
+            gf64[i] = as<f64>(gu8[i]) / 255.0;
+            bf64[i] = as<f64>(bu8[i]) / 255.0;
+            rf32[i] = as<f32>(rf64[i]);
+            gf32[i] = as<f32>(gf64[i]);
+            bf32[i] = as<f32>(bf64[i]);
+        }
+        CHECK(im::rgb_to_gray_planar(ru8.as_ref(), gu8.as_ref(), bu8.as_ref(), ou8.as_mut_ref())
+                  .is_ok());
+        CHECK(im::rgb_to_gray_planar(ru16.as_ref(), gu16.as_ref(), bu16.as_ref(), ou16.as_mut_ref())
+                  .is_ok());
+        CHECK(im::rgb_to_gray_planar(ri16.as_ref(), gi16.as_ref(), bi16.as_ref(), oi16.as_mut_ref())
+                  .is_ok());
+        CHECK(im::rgb_to_gray_planar(rf32.as_ref(), gf32.as_ref(), bf32.as_ref(), of32.as_mut_ref())
+                  .is_ok());
+        CHECK(im::rgb_to_gray_planar(rf64.as_ref(), gf64.as_ref(), bf64.as_ref(), of64.as_mut_ref())
+                  .is_ok());
+
+        for (usize i = 0; i < kN; ++i) {
+            const u8 exp_u8 = as<u8>(keel::clamp(
+                keel::round(im::rgb_to_gray(as<f64>(ru8[i]), as<f64>(gu8[i]), as<f64>(bu8[i]))),
+                0.0, 255.0));
+            CHECK(ou8[i] == exp_u8);
+            const u16 exp_u16 = as<u16>(keel::clamp(
+                keel::round(im::rgb_to_gray(as<f64>(ru16[i]), as<f64>(gu16[i]), as<f64>(bu16[i]))),
+                0.0, 65535.0));
+            CHECK(keel::abs(as<i32>(ou16[i]) - as<i32>(exp_u16)) <= 1);
+            const i16 exp_i16 = as<i16>(keel::clamp(
+                keel::round(im::rgb_to_gray(as<f64>(ri16[i]), as<f64>(gi16[i]), as<f64>(bi16[i]))),
+                -32768.0, 32767.0));
+            CHECK(keel::abs(as<i32>(oi16[i]) - as<i32>(exp_i16)) <= 1);
+            const f64 exp_f64 = im::rgb_to_gray(rf64[i], gf64[i], bf64[i]);
+            CHECK_NEAR(of64[i], exp_f64, 1e-12);
+            CHECK_NEAR(as<f64>(of32[i]), exp_f64, 1e-5);
+        }
+    }
+
+    // 2. Bit-packed morph_erode_binary / morph_dilate_binary vs morph_erode / morph_dilate
+    {
+        constexpr usize kH = 73;
+        constexpr usize kW = 91;
+        Array<u8> bw(kH * kW, u8{0});
+        for (usize i = 0; i < kH * kW; ++i) {
+            const u32 h = as<u32>((i * 2654435761u) >> 24);
+            bw[i] = ((h % 5u) == 0u || (i % 29u) == 0u) ? u8{1} : u8{0};
+        }
+
+        const im::StrelMask ses[3] = {
+            im::strel_disk(5.0).value(),
+            im::strel_square(3).value(),
+            im::strel_line(9.0, 35.0).value(),
+        };
+        for (const im::StrelMask& se : ses) {
+            Array<u8> er_ref(kH * kW, u8{0}), er_bin(kH * kW, u8{0});
+            Array<u8> di_ref(kH * kW, u8{0}), di_bin(kH * kW, u8{0});
+            CHECK(im::morph_erode(mref(bw, kH, kW), se.view(), mmref(er_ref, kH, kW)).is_ok());
+            CHECK(im::morph_erode_binary(mref(bw, kH, kW), se.view(), mmref(er_bin, kH, kW))
+                      .is_ok());
+            CHECK(im::morph_dilate(mref(bw, kH, kW), se.view(), mmref(di_ref, kH, kW)).is_ok());
+            CHECK(im::morph_dilate_binary(mref(bw, kH, kW), se.view(), mmref(di_bin, kH, kW))
+                      .is_ok());
+            for (usize i = 0; i < kH * kW; ++i) {
+                CHECK(er_bin[i] == er_ref[i]);
+                CHECK(di_bin[i] == di_ref[i]);
+            }
+        }
+
+        // Hollow SE fallback + in-place safety
+        const u8 hollow[9] = {1, 1, 1, 1, 0, 1, 1, 1, 1};
+        Array<u8> h_ref(kH * kW, u8{0}), h_bin = bw.clone();
+        CHECK(im::morph_dilate(mref(bw, kH, kW), mref(hollow, 3, 3), mmref(h_ref, kH, kW)).is_ok());
+        CHECK(im::morph_dilate_binary(mref(h_bin, kH, kW), mref(hollow, 3, 3),
+                                      mmref(h_bin, kH, kW))
+                  .is_ok());
+        for (usize i = 0; i < kH * kW; ++i) {
+            CHECK(h_bin[i] == h_ref[i]);
+        }
+    }
+
+    // 3. imfill_holes(MatRef<u8>) conn 4 / 8, in-place, and nested ring
+    {
+        const u8 small5[5] = {0, 1, 0, 1, 0};
+        u8 small_out[5]{};
+        CHECK(im::imfill_holes(mref(small5, 1, 5), 8, mmref(small_out, 1, 5)).is_ok());
+        for (usize i = 0; i < 5; ++i) {
+            CHECK(small_out[i] == small5[i]);
+        }
+
+        constexpr usize kS = 11;
+        Array<u8> ring(kS * kS, u8{0});
+        for (usize c = 1; c + 1 < kS; ++c) {
+            for (usize r = 1; r + 1 < kS; ++r) {
+                if (c == 1 || c + 2 == kS || r == 1 || r + 2 == kS) {
+                    ring[c * kS + r] = u8{1};
+                }
+            }
+        }
+        ring[5 * kS + 5] = u8{1};
+        Array<u8> filled = ring.clone();
+        CHECK(im::imfill_holes(mref(filled, kS, kS), 4, mmref(filled, kS, kS)).is_ok());
+        for (usize c = 1; c + 1 < kS; ++c) {
+            for (usize r = 1; r + 1 < kS; ++r) {
+                CHECK(filled[c * kS + r] == u8{1});
+            }
+        }
+    }
+
+    // 4. Column-run CCL, bwareaopen, bwperim, bwdist, region_props_bw_2d
+    {
+        constexpr usize kH = 67;
+        constexpr usize kW = 83;
+        Array<u8> bw(kH * kW, u8{0});
+        for (usize c = 5; c < 20; ++c) {
+            for (usize r = 8; r < 30; ++r) {
+                if ((c + r) % 7 != 0) bw[c * kH + r] = u8{1};
+            }
+        }
+        for (usize c = 35; c < 60; ++c) {
+            for (usize r = 20; r < 55; ++r) {
+                if ((c - 47) * (c - 47) + (r - 37) * (r - 37) <= 180) {
+                    bw[c * kH + r] = u8{1};
+                }
+            }
+        }
+        bw[75 * kH + 2] = u8{1};
+
+        Array<i32> labels(kH * kW, 0);
+        const i32 k_cnt =
+            im::bwlabel_2d(mref(bw, kH, kW), 8, mmref(labels, kH, kW)).value();
+        CHECK(k_cnt >= 2);
+
+        const auto props_lbl =
+            im::region_props_2d(mref(labels, kH, kW), k_cnt,
+                                im::RegionPropFlags::Basic | im::RegionPropFlags::Ellipse |
+                                    im::RegionPropFlags::Perimeter)
+                .value();
+        const auto props_bw_ell =
+            im::region_props_bw_2d(mref(bw, kH, kW), 8,
+                                   im::RegionPropFlags::Basic | im::RegionPropFlags::Ellipse)
+                .value();
+        const auto props_bw_all =
+            im::region_props_bw_2d(mref(bw, kH, kW), 8,
+                                   im::RegionPropFlags::Basic | im::RegionPropFlags::Ellipse |
+                                       im::RegionPropFlags::Perimeter)
+                .value();
+        CHECK(props_bw_ell.size() == props_lbl.size());
+        CHECK(props_bw_all.size() == props_lbl.size());
+        for (usize k = 0; k < props_lbl.size(); ++k) {
+            CHECK(props_bw_ell[k].area == props_lbl[k].area);
+            CHECK_NEAR(props_bw_ell[k].centroid_x, props_lbl[k].centroid_x, 1e-12);
+            CHECK_NEAR(props_bw_ell[k].centroid_y, props_lbl[k].centroid_y, 1e-12);
+            CHECK(props_bw_ell[k].min_col == props_lbl[k].min_col);
+            CHECK(props_bw_ell[k].max_col == props_lbl[k].max_col);
+            CHECK(props_bw_ell[k].min_row == props_lbl[k].min_row);
+            CHECK(props_bw_ell[k].max_row == props_lbl[k].max_row);
+            CHECK_NEAR(props_bw_ell[k].major_axis_length, props_lbl[k].major_axis_length, 1e-11);
+            CHECK_NEAR(props_bw_ell[k].minor_axis_length, props_lbl[k].minor_axis_length, 1e-11);
+            CHECK_NEAR(props_bw_ell[k].eccentricity, props_lbl[k].eccentricity, 1e-12);
+            CHECK_NEAR(props_bw_ell[k].orientation_deg, props_lbl[k].orientation_deg, 1e-11);
+            CHECK_NEAR(props_bw_all[k].perimeter, props_lbl[k].perimeter, 1e-12);
+        }
+
+        Array<u8> ao(kH * kW, u8{0});
+        CHECK(im::bwareaopen_2d(mref(bw, kH, kW), 10, 8, mmref(ao, kH, kW)).is_ok());
+        CHECK(ao[75 * kH + 2] == u8{0});
+        CHECK(ao[47 * kH + 37] == u8{1});
+
+        Array<u8> p4(kH * kW, u8{0}), p8(kH * kW, u8{0});
+        CHECK(im::bwperim_2d(mref(bw, kH, kW), 4, mmref(p4, kH, kW)).is_ok());
+        CHECK(im::bwperim_2d(mref(bw, kH, kW), 8, mmref(p8, kH, kW)).is_ok());
+        CHECK(p4[47 * kH + 37] == u8{0});
+        CHECK(p8[75 * kH + 2] == u8{1});
+
+        Array<f64> dist(kH * kW, 0.0);
+        CHECK(im::bwdist_euclidean_2d(mref(bw, kH, kW), mmref(dist, kH, kW)).is_ok());
+        CHECK_NEAR(dist[75 * kH + 2], 0.0, 1e-12);
+        CHECK_NEAR(dist[75 * kH + 5], 3.0, 1e-12);
+    }
+
+    // 5. edge_2d(MatRef<u8>) vs edge_2d(MatRef<f64>) for Canny & Sobel
+    {
+        constexpr usize kH = 83;
+        constexpr usize kW = 97;
+        Array<u8> img_u8(kH * kW, u8{0});
+        Array<f64> img_f64(kH * kW, 0.0);
+        for (usize c = 0; c < kW; ++c) {
+            for (usize r = 0; r < kH; ++r) {
+                const bool in_box = (c >= 20 && c <= 70 && r >= 15 && r <= 65);
+                const u8 v = in_box ? u8{210} : u8{30};
+                img_u8[c * kH + r] = v;
+                img_f64[c * kH + r] = as<f64>(v);
+            }
+        }
+        Array<u8> e_canny_u8(kH * kW, u8{0}), e_canny_f64(kH * kW, u8{0});
+        Array<u8> e_sobel_u8(kH * kW, u8{0}), e_sobel_f64(kH * kW, u8{0});
+        const f64 qnan = Limits<f64>::quiet_nan();
+        CHECK(im::edge_2d(mref(img_u8, kH, kW), im::EdgeMethod::Canny, qnan,
+                          mmref(e_canny_u8, kH, kW))
+                  .is_ok());
+        CHECK(im::edge_2d(mref(img_f64, kH, kW), im::EdgeMethod::Canny, qnan,
+                          mmref(e_canny_f64, kH, kW))
+                  .is_ok());
+        CHECK(im::edge_2d(mref(img_u8, kH, kW), im::EdgeMethod::Sobel, qnan,
+                          mmref(e_sobel_u8, kH, kW))
+                  .is_ok());
+        CHECK(im::edge_2d(mref(img_f64, kH, kW), im::EdgeMethod::Sobel, qnan,
+                          mmref(e_sobel_f64, kH, kW))
+                  .is_ok());
+        usize canny_edges = 0;
+        for (usize i = 0; i < kH * kW; ++i) {
+            CHECK(e_canny_u8[i] == e_canny_f64[i]);
+            CHECK(e_sobel_u8[i] == e_sobel_f64[i]);
+            if (e_canny_u8[i] != u8{0}) ++canny_edges;
+        }
+        CHECK(canny_edges > usize{100});
+    }
+}
+
 void dump_ref_vec(const char* key, ArrayRef<f64> v) {
     keel::print("%s=", key);
     for (usize i = 0; i < v.size(); ++i) {
@@ -1797,6 +2037,7 @@ int main(i32 argc, char** argv) {
     test_region();
     test_features_and_segment();
     test_hardening_regressions();
+    test_simd_and_fast_paths();
 
     if (g_failures == 0) {
         keel::println("ALL keel::image TESTS PASSED");

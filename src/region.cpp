@@ -1,8 +1,10 @@
 #include "keel/image.h"
 
+#include "image_kernels.h"
 #include "keel/algo.h"
 #include "keel/arena.h"
 #include "keel/math.h"
+#include "keel/memory.h"
 
 namespace keel::image {
 
@@ -35,22 +37,32 @@ void dt_1d_parabolic(ArrayRef<f64> f, MutArrayRef<f64> d, MutArrayRef<i64> v,
         return;
     }
     const f64 inf = Limits<f64>::infinity();
+    usize first = 0;
+    while (first < n && is_inf(f[first])) {
+        ++first;
+    }
+    if (first == n) {
+        for (usize q = 0; q < n; ++q) {
+            d[q] = inf;
+        }
+        return;
+    }
     i64 k = 0;
-    v[0] = 0;
+    v[0] = as<i64>(first);
     z[0] = -inf;
     z[1] = inf;
-    for (i64 q = 1; q < as<i64>(n); ++q) {
+    for (i64 q = as<i64>(first) + 1; q < as<i64>(n); ++q) {
+        const f64 fq = f[as<usize>(q)];
+        if (is_inf(fq)) {
+            continue;
+        }
+        const f64 dq = as<f64>(q);
         f64 s = 0.0;
         for (;;) {
-            const f64 fq = f[as<usize>(q)];
-            const f64 fv = f[as<usize>(v[as<usize>(k)])];
-            const f64 dq = as<f64>(q);
-            const f64 dv = as<f64>(v[as<usize>(k)]);
-            if (is_inf(fq) && is_inf(fv)) {
-                s = -inf;
-            } else {
-                s = ((fq + dq * dq) - (fv + dv * dv)) / (2.0 * (dq - dv));
-            }
+            const i64 vk = v[as<usize>(k)];
+            const f64 fv = f[as<usize>(vk)];
+            const f64 dv = as<f64>(vk);
+            s = ((fq + dq * dq) - (fv + dv * dv)) / (2.0 * (dq - dv));
             if (s <= z[as<usize>(k)]) {
                 --k;
                 if (k < 0) {
@@ -72,6 +84,196 @@ void dt_1d_parabolic(ArrayRef<f64> f, MutArrayRef<f64> d, MutArrayRef<i64> v,
         }
         const f64 dx = as<f64>(q - v[as<usize>(kk)]);
         d[as<usize>(q)] = dx * dx + f[as<usize>(v[as<usize>(kk)])];
+    }
+}
+
+struct BwRun {
+    i32 c = 0;
+    i32 r0 = 0;
+    i32 r1 = 0;
+    i32 label = 0;
+};
+
+struct ColumnRuns {
+    i32 num_labels = 0;
+    Array<BwRun> runs;
+
+    explicit ColumnRuns(Allocator* a) noexcept : runs(a) {}
+};
+
+ColumnRuns extract_column_runs(MatRef<u8> bw, i32 conn, Allocator* a) {
+    ColumnRuns res(a);
+    const usize height = bw.rows();
+    const usize width = bw.cols();
+    if (height == 0 || width == 0) {
+        return res;
+    }
+    if (conn != 4 && conn != 8) {
+        conn = 8;
+    }
+    const i32 diag = (conn == 8) ? 1 : 0;
+    const u8* bw_col_major = bw.data();
+
+    res.runs.reserve(width * 4 + 16);
+    Array<usize> col_run_offset(a);
+    col_run_offset.resize(width + usize{1});
+    col_run_offset[0] = 0;
+
+    Array<i32> parent(a);
+    parent.reserve(128);
+    parent.push_back(0);
+
+    auto find = [&](i32 x) noexcept -> i32 {
+        while (parent[as<usize>(x)] != x) {
+            parent[as<usize>(x)] = parent[as<usize>(parent[as<usize>(x)])];
+            x = parent[as<usize>(x)];
+        }
+        return x;
+    };
+    auto unite = [&](i32 x, i32 y) noexcept {
+        x = find(x);
+        y = find(y);
+        if (x != y) {
+            if (x < y) {
+                parent[as<usize>(y)] = x;
+            } else {
+                parent[as<usize>(x)] = y;
+            }
+        }
+    };
+
+    i32 next_label = 1;
+    for (usize c = 0; c < width; ++c) {
+        const u8* col = bw_col_major + c * height;
+        const usize pr_beg = (c > 0) ? col_run_offset[c - 1] : usize{0};
+        const usize pr_end = col_run_offset[c];
+        usize p_cur = pr_beg;
+
+        usize r = 0;
+        while (r < height) {
+            while (r + usize{8} <= height) {
+                u64 chunk = 0;
+                mem_copy(&chunk, col + r, sizeof(u64));
+                if (chunk != u64{0}) {
+                    break;
+                }
+                r += usize{8};
+            }
+            while (r < height && col[r] == u8{0}) {
+                ++r;
+            }
+            if (r >= height) {
+                break;
+            }
+            const i32 r0 = as<i32>(r);
+            while (r < height && col[r] != u8{0}) {
+                ++r;
+            }
+            const i32 r1 = as<i32>(r - usize{1});
+
+            i32 lbl = 0;
+            if (pr_beg < pr_end) {
+                while (p_cur < pr_end && res.runs[p_cur].r1 < r0 - diag) {
+                    ++p_cur;
+                }
+                usize p = p_cur;
+                while (p < pr_end && res.runs[p].r0 <= r1 + diag) {
+                    const i32 plbl = res.runs[p].label;
+                    if (lbl == 0) {
+                        lbl = plbl;
+                    } else {
+                        unite(lbl, plbl);
+                    }
+                    ++p;
+                }
+                if (p > p_cur) {
+                    p_cur = p - usize{1};
+                }
+            }
+            if (lbl == 0) {
+                parent.push_back(next_label);
+                lbl = next_label++;
+            }
+            res.runs.push_back(BwRun{as<i32>(c), r0, r1, lbl});
+        }
+        col_run_offset[c + usize{1}] = res.runs.size();
+    }
+
+    if (res.runs.empty()) {
+        return res;
+    }
+
+    Array<i32> remap(a);
+    remap.assign(parent.size(), i32{0});
+    i32 num_k = 0;
+    for (BwRun& run : res.runs) {
+        const i32 root = find(run.label);
+        if (remap[as<usize>(root)] == 0) {
+            remap[as<usize>(root)] = ++num_k;
+        }
+        run.label = remap[as<usize>(root)];
+    }
+    res.num_labels = num_k;
+    return res;
+}
+
+f64 sum_sq_0_to(i32 m) noexcept {
+    if (m <= 0) {
+        return 0.0;
+    }
+    if (m <= 1000000) {
+        const i64 mi = as<i64>(m);
+        return as<f64>(mi * (mi + i64{1}) * (i64{2} * mi + i64{1}) / i64{6});
+    }
+    const f64 mf = as<f64>(m);
+    return mf * (mf + 1.0) * (2.0 * mf + 1.0) / 6.0;
+}
+
+void finalize_region_props_row(RegionProps2D& p, f64 sum_x, f64 sum_y,
+                             bool need_moments, f64 sxx, f64 syy, f64 sxy) noexcept {
+    const f64 n = as<f64>(p.area);
+    if (n <= 0.0) {
+        return;
+    }
+    p.centroid_x = sum_x / n;
+    p.centroid_y = sum_y / n;
+    p.equiv_diameter = sqrt(4.0 * n / kPi);
+    const f64 bw_box = as<f64>(p.max_col - p.min_col + 1);
+    const f64 bh_box = as<f64>(p.max_row - p.min_row + 1);
+    const f64 bba = bw_box * bh_box;
+    p.extent = (bba > 0.0) ? (n / bba) : 0.0;
+    if (!need_moments) {
+        return;
+    }
+    const f64 xbar = p.centroid_x;
+    const f64 ybar = p.centroid_y;
+    const f64 uxx = sxx / n - xbar * xbar + 1.0 / 12.0;
+    const f64 uyy = syy / n - ybar * ybar + 1.0 / 12.0;
+    const f64 uxy = sxy / n - xbar * ybar;
+    const f64 common = sqrt((uxx - uyy) * (uxx - uyy) + 4.0 * uxy * uxy);
+    p.major_axis_length = 2.0 * sqrt(2.0) * sqrt(uxx + uyy + common);
+    const f64 minor_arg = max(0.0, uxx + uyy - common);
+    p.minor_axis_length = 2.0 * sqrt(2.0) * sqrt(minor_arg);
+    if (p.major_axis_length > 0.0) {
+        const f64 aa = p.major_axis_length / 2.0;
+        const f64 bb = p.minor_axis_length / 2.0;
+        const f64 d = aa * aa - bb * bb;
+        p.eccentricity = 2.0 * sqrt(d > 0.0 ? d : 0.0) / p.major_axis_length;
+    }
+    if (uxy == 0.0) {
+        p.orientation_deg = (uyy > uxx) ? 90.0 : 0.0;
+    } else {
+        const f64 uxy_m = -uxy;
+        f64 num = 0.0;
+        f64 den = 0.0;
+        if (uyy > uxx) {
+            num = uyy - uxx + sqrt((uyy - uxx) * (uyy - uxx) + 4.0 * uxy_m * uxy_m);
+            den = 2.0 * uxy_m;
+        } else {
+            num = 2.0 * uxy_m;
+            den = uxx - uyy + sqrt((uxx - uyy) * (uxx - uyy) + 4.0 * uxy_m * uxy_m);
+        }
+        p.orientation_deg = (180.0 / kPi) * atan(num / den);
     }
 }
 
@@ -379,104 +581,17 @@ Result<i32> bwlabel_2d(MatRef<u8> bw, i32 conn, MutMatRef<i32> out_labels, Alloc
     if (bw.empty() || out_labels.rows() != height || out_labels.cols() != width) {
         return ErrorCode::InvalidArgument;
     }
-    if (conn != 4 && conn != 8) {
-        conn = 8;
-    }
-    const u8* bw_col_major = bw.data();
     i32* labels_col_major = out_labels.data();
     fill(labels_col_major, labels_col_major + total, i32{0});
 
     ArenaTemp scratch = keel::get_scratch(alloc);
     Allocator* a = scratch.allocator();
-    Array<i32> parent(a);
-    parent.reserve(64);
-    parent.push_back(0);
-
-    auto find = [&](i32 x) noexcept -> i32 {
-        while (parent[as<usize>(x)] != x) {
-            parent[as<usize>(x)] = parent[as<usize>(parent[as<usize>(x)])];
-            x = parent[as<usize>(x)];
-        }
-        return x;
-    };
-    auto unite = [&](i32 x, i32 y) noexcept {
-        x = find(x);
-        y = find(y);
-        if (x != y) {
-            parent[as<usize>(x)] = y;
-        }
-    };
-
-    i32 next_label = 1;
-    for (usize c = 0; c < width; ++c) {
-        const usize col_off = c * height;
-        for (usize r = 0; r < height; ++r) {
-            const usize k = col_off + r;
-            if (!bw_col_major[k]) {
-                continue;
-            }
-            i32 nb[4] = {0, 0, 0, 0};
-            i32 nc = 0;
-            if (c > 0) {
-                const i32 v = labels_col_major[(c - 1) * height + r];
-                if (v) {
-                    nb[nc++] = v;
-                }
-            }
-            if (r > 0) {
-                const i32 v = labels_col_major[col_off + (r - 1)];
-                if (v) {
-                    nb[nc++] = v;
-                }
-            }
-            if (conn == 8) {
-                if (c > 0 && r > 0) {
-                    const i32 v = labels_col_major[(c - 1) * height + (r - 1)];
-                    if (v) {
-                        nb[nc++] = v;
-                    }
-                }
-                if (c > 0 && r + 1 < height) {
-                    const i32 v = labels_col_major[(c - 1) * height + (r + 1)];
-                    if (v) {
-                        nb[nc++] = v;
-                    }
-                }
-            }
-            if (nc == 0) {
-                parent.push_back(next_label);
-                labels_col_major[k] = next_label;
-                ++next_label;
-            } else {
-                i32 m = nb[0];
-                for (i32 i = 1; i < nc; ++i) {
-                    if (nb[i] < m) {
-                        m = nb[i];
-                    }
-                }
-                labels_col_major[k] = m;
-                for (i32 i = 0; i < nc; ++i) {
-                    unite(nb[i], m);
-                }
-            }
-        }
+    const ColumnRuns cr = extract_column_runs(bw, conn, a);
+    for (const BwRun& run : cr.runs) {
+        i32* col_ptr = labels_col_major + as<usize>(run.c) * height;
+        fill(col_ptr + run.r0, col_ptr + run.r1 + 1, run.label);
     }
-
-    Array<i32> remap(a);
-    remap.assign(parent.size(), i32{0});
-    i32 num_k = 0;
-    for (usize i = 0; i < total; ++i) {
-        const i32 v = labels_col_major[i];
-        if (v == 0) {
-            continue;
-        }
-        const i32 root = find(v);
-        if (remap[as<usize>(root)] == 0) {
-            remap[as<usize>(root)] = ++num_k;
-        }
-        labels_col_major[i] = remap[as<usize>(root)];
-    }
-    return num_k;
+    return cr.num_labels;
 }
 
 Result<i32> bwlabel_3d(VolRef<u8> vol, i32 conn, MutVolRef<i32> out_labels, Allocator* alloc) {
@@ -596,35 +711,52 @@ Error bwperim_2d(MatRef<u8> bw, i32 conn, MutMatRef<u8> out) noexcept {
     u8* out_col_major = out.data();
     const i32 h = as<i32>(height);
     const i32 w = as<i32>(width);
-    for (i32 c = 0; c < w; ++c) {
-        const usize col_off = as<usize>(c) * height;
-        for (i32 r = 0; r < h; ++r) {
-            const usize idx = col_off + as<usize>(r);
-            if (!bw_col_major[idx]) {
-                out_col_major[idx] = 0;
-                continue;
-            }
-            bool boundary = false;
-            for (i32 dr = -1; dr <= 1 && !boundary; ++dr) {
-                for (i32 dc = -1; dc <= 1 && !boundary; ++dc) {
-                    if (dr == 0 && dc == 0) {
-                        continue;
-                    }
-                    if (conn == 4 && abs(dr) + abs(dc) > 1) {
-                        continue;
-                    }
-                    const i32 rr = r + dr;
-                    const i32 cc = c + dc;
-                    if (rr < 0 || rr >= h || cc < 0 || cc >= w) {
-                        boundary = true;
-                        break;
-                    }
-                    if (!bw_col_major[as<usize>(cc) * height + as<usize>(rr)]) {
-                        boundary = true;
-                    }
+
+    auto eval_pix = [&](i32 c, i32 r) noexcept {
+        const usize idx = as<usize>(c) * height + as<usize>(r);
+        if (!bw_col_major[idx]) {
+            out_col_major[idx] = u8{0};
+            return;
+        }
+        bool boundary = false;
+        for (i32 dr = -1; dr <= 1 && !boundary; ++dr) {
+            for (i32 dc = -1; dc <= 1 && !boundary; ++dc) {
+                if (dr == 0 && dc == 0) {
+                    continue;
+                }
+                if (conn == 4 && abs(dr) + abs(dc) > 1) {
+                    continue;
+                }
+                const i32 rr = r + dr;
+                const i32 cc = c + dc;
+                if (rr < 0 || rr >= h || cc < 0 || cc >= w) {
+                    boundary = true;
+                    break;
+                }
+                if (!bw_col_major[as<usize>(cc) * height + as<usize>(rr)]) {
+                    boundary = true;
                 }
             }
-            out_col_major[idx] = boundary ? u8{1} : u8{0};
+        }
+        out_col_major[idx] = boundary ? u8{1} : u8{0};
+    };
+
+    if (height >= usize{3} && width >= usize{3} && bw_col_major != out_col_major) {
+        detail::bwperim_interior(bw_col_major, out_col_major, height, width, conn);
+        for (i32 r = 0; r < h; ++r) {
+            eval_pix(0, r);
+            eval_pix(w - 1, r);
+        }
+        for (i32 c = 1; c + 1 < w; ++c) {
+            eval_pix(c, 0);
+            eval_pix(c, h - 1);
+        }
+        return Error::ok();
+    }
+
+    for (i32 c = 0; c < w; ++c) {
+        for (i32 r = 0; r < h; ++r) {
+            eval_pix(c, r);
         }
     }
     return Error::ok();
@@ -642,21 +774,22 @@ Error bwareaopen_2d(MatRef<u8> bw, i32 min_area, i32 conn, MutMatRef<u8> out, Al
     }
     ArenaTemp scratch = keel::get_scratch(alloc);
     Allocator* a = scratch.allocator();
-    Array<i32> labels(a);
-    labels.resize(total);
-    KEEL_TRY_ASSIGN(const i32 num_k,
-                    bwlabel_2d(bw, conn, MutMatRef<i32>(labels.as_mut_ref(), height, width), a));
-    Array<i32> count(a);
-    count.assign(as<usize>(num_k) + 1, i32{0});
-    for (usize i = 0; i < total; ++i) {
-        if (labels[i] > 0) {
-            ++count[as<usize>(labels[i])];
-        }
-    }
+    const ColumnRuns cr = extract_column_runs(bw, conn, a);
     u8* out_col_major = out.data();
-    for (usize i = 0; i < total; ++i) {
-        const i32 lab = labels[i];
-        out_col_major[i] = (lab > 0 && count[as<usize>(lab)] >= min_area) ? u8{1} : u8{0};
+    fill(out_col_major, out_col_major + total, u8{0});
+    if (cr.num_labels == 0) {
+        return Error::ok();
+    }
+    Array<i32> count(a);
+    count.assign(as<usize>(cr.num_labels) + usize{1}, i32{0});
+    for (const BwRun& run : cr.runs) {
+        count[as<usize>(run.label)] += (run.r1 - run.r0 + 1);
+    }
+    for (const BwRun& run : cr.runs) {
+        if (count[as<usize>(run.label)] >= min_area) {
+            u8* col_ptr = out_col_major + as<usize>(run.c) * height;
+            fill(col_ptr + run.r0, col_ptr + run.r1 + 1, u8{1});
+        }
     }
     return Error::ok();
 }
@@ -816,40 +949,91 @@ Error bwdist_euclidean_2d(MatRef<u8> bw, MutMatRef<f64> out_dist, Allocator* all
     Allocator* a = scratch.allocator();
     const f64 inf = Limits<f64>::infinity();
     const usize max_dim = max(height, width);
-    Array<f64> g(a);
-    g.resize(total);
-    Array<f64> line_in(a);
-    line_in.resize(max_dim);
-    Array<f64> line_out(a);
-    line_out.resize(max_dim);
-    Array<i64> vbuf(a);
-    vbuf.resize(max_dim);
-    Array<f64> zbuf(a);
-    zbuf.resize(max_dim + 1);
+    constexpr usize kTile = 32;
 
-    // Pass 1: horizontal DT along each row.
-    for (usize r = 0; r < height; ++r) {
-        for (usize c = 0; c < width; ++c) {
-            line_in[c] = bw_col_major[c * height + r] ? 0.0 : inf;
+    Array<f64> g_rm(a);
+    g_rm.resize(total);
+    Array<f64> slab_in(a);
+    slab_in.resize(kTile * max_dim);
+
+    // Pass 1: exact vertical 1D squared distance per contiguous column, then tile-transpose to row-major.
+    const i64 inf_steps = as<i64>(height + width + usize{1});
+    for (usize c0 = 0; c0 < width; c0 += kTile) {
+        const usize cw = min(kTile, width - c0);
+        for (usize j = 0; j < cw; ++j) {
+            const u8* col = bw_col_major + (c0 + j) * height;
+            f64* cbuf = slab_in.data() + j * height;
+            i64 d = inf_steps;
+            for (usize r = 0; r < height; ++r) {
+                d = (col[r] != u8{0}) ? i64{0} : (d + i64{1});
+                cbuf[r] = (d >= inf_steps) ? inf : as<f64>(d);
+            }
+            d = inf_steps;
+            for (usize r = height; r-- > 0;) {
+                d = (col[r] != u8{0}) ? i64{0} : (d + i64{1});
+                const f64 bd = as<f64>(d);
+                if (d < inf_steps && bd < cbuf[r]) {
+                    cbuf[r] = bd;
+                }
+                const f64 best = cbuf[r];
+                cbuf[r] = is_inf(best) ? inf : (best * best);
+            }
         }
-        dt_1d_parabolic(ArrayRef<f64>(line_in.data(), width),
-                        MutArrayRef<f64>(line_out.data(), width),
-                        MutArrayRef<i64>(vbuf.data(), width),
-                        MutArrayRef<f64>(zbuf.data(), width + 1));
-        for (usize c = 0; c < width; ++c) {
-            g[c * height + r] = line_out[c];
+        for (usize r0 = 0; r0 < height; r0 += kTile) {
+            const usize rh = min(kTile, height - r0);
+            f64 tile[kTile][kTile + 1];
+            for (usize j = 0; j < cw; ++j) {
+                const f64* src = slab_in.data() + j * height + r0;
+                for (usize i = 0; i < rh; ++i) {
+                    tile[i][j] = src[i];
+                }
+            }
+            for (usize i = 0; i < rh; ++i) {
+                f64* dst = g_rm.data() + (r0 + i) * width + c0;
+                for (usize j = 0; j < cw; ++j) {
+                    dst[j] = tile[i][j];
+                }
+            }
         }
     }
 
-    // Pass 2: vertical DT along each column (contiguous in col-major!).
-    for (usize c = 0; c < width; ++c) {
-        ArrayRef<f64> col_in(g.data() + c * height, height);
-        MutArrayRef<f64> col_out(out_dist_col_major + c * height, height);
-        dt_1d_parabolic(col_in, col_out, MutArrayRef<i64>(vbuf.data(), height),
-                        MutArrayRef<f64>(zbuf.data(), height + 1));
-        for (usize r = 0; r < height; ++r) {
-            const f64 sq = col_out[r];
-            col_out[r] = is_inf(sq) ? inf : sqrt(sq);
+    // Pass 2: horizontal 1D parabolic DT along contiguous rows, then sqrt + tile-transpose to col-major.
+    Array<i64> vbuf(a);
+    vbuf.resize(width);
+    Array<f64> zbuf(a);
+    zbuf.resize(width + usize{1});
+    Array<f64> slab_out(a);
+    slab_out.resize(kTile * width);
+
+    for (usize r0 = 0; r0 < height; r0 += kTile) {
+        const usize rh = min(kTile, height - r0);
+        for (usize i = 0; i < rh; ++i) {
+            const f64* row_in = g_rm.data() + (r0 + i) * width;
+            f64* row_out = slab_out.data() + i * width;
+            dt_1d_parabolic(ArrayRef<f64>(row_in, width),
+                            MutArrayRef<f64>(row_out, width),
+                            MutArrayRef<i64>(vbuf.data(), width),
+                            MutArrayRef<f64>(zbuf.data(), width + usize{1}));
+            for (usize c = 0; c < width; ++c) {
+                const f64 sq = row_out[c];
+                row_out[c] = is_inf(sq) ? inf : sqrt(sq);
+            }
+        }
+        for (usize c0 = 0; c0 < width; c0 += kTile) {
+            const usize cw = min(kTile, width - c0);
+            f64 tile[kTile][kTile + 1];
+            for (usize i = 0; i < rh; ++i) {
+                const f64* src = slab_out.data() + i * width + c0;
+                for (usize j = 0; j < cw; ++j) {
+                    tile[j][i] = src[j];
+                }
+            }
+            for (usize j = 0; j < cw; ++j) {
+                f64* dst = out_dist_col_major + (c0 + j) * height + r0;
+                for (usize i = 0; i < rh; ++i) {
+                    dst[i] = tile[j][i];
+                }
+            }
         }
     }
     return Error::ok();
@@ -1127,53 +1311,104 @@ Result<Array<RegionProps2D>> region_props_2d(MatRef<i32> labels, i32 num_labels,
 
     for (usize idx = 0; idx < k_cnt; ++idx) {
         RegionProps2D& p = out_props[idx];
-        const f64 n = as<f64>(p.area);
-        if (n > 0.0) {
-            p.centroid_x = sum_x[idx] / n;
-            p.centroid_y = sum_y[idx] / n;
-            p.equiv_diameter = sqrt(4.0 * n / kPi);
-            const f64 bw = as<f64>(p.max_col - p.min_col + 1);
-            const f64 bh = as<f64>(p.max_row - p.min_row + 1);
-            const f64 bba = bw * bh;
-            p.extent = (bba > 0.0) ? (n / bba) : 0.0;
-        }
+        finalize_region_props_row(p, sum_x[idx], sum_y[idx], need_moments,
+                                  need_moments ? sum_xx[idx] : 0.0,
+                                  need_moments ? sum_yy[idx] : 0.0,
+                                  need_moments ? sum_xy[idx] : 0.0);
         if (need_perim && p.area > 0 && first_r[idx] >= 0) {
             KEEL_TRY_ASSIGN(
                 p.perimeter,
                 region_perimeter_2d(labels, as<i32>(idx + 1), first_r[idx], first_c[idx], a));
         }
-        if (need_moments && n > 0.0) {
-            const f64 xbar = p.centroid_x;
-            const f64 ybar = p.centroid_y;
-            const f64 uxx = sum_xx[idx] / n - xbar * xbar + 1.0 / 12.0;
-            const f64 uyy = sum_yy[idx] / n - ybar * ybar + 1.0 / 12.0;
-            const f64 uxy = sum_xy[idx] / n - xbar * ybar;
-            const f64 common = sqrt((uxx - uyy) * (uxx - uyy) + 4.0 * uxy * uxy);
-            p.major_axis_length = 2.0 * sqrt(2.0) * sqrt(uxx + uyy + common);
-            const f64 minor_arg = max(0.0, uxx + uyy - common);
-            p.minor_axis_length = 2.0 * sqrt(2.0) * sqrt(minor_arg);
-            if (p.major_axis_length > 0.0) {
-                const f64 aa = p.major_axis_length / 2.0;
-                const f64 bb = p.minor_axis_length / 2.0;
-                const f64 d = aa * aa - bb * bb;
-                p.eccentricity = 2.0 * sqrt(d > 0.0 ? d : 0.0) / p.major_axis_length;
-            }
-            if (uxy == 0.0) {
-                p.orientation_deg = (uyy > uxx) ? 90.0 : 0.0;
-            } else {
-                const f64 uxy_m = -uxy;
-                f64 num = 0.0;
-                f64 den = 0.0;
-                if (uyy > uxx) {
-                    num = uyy - uxx + sqrt((uyy - uxx) * (uyy - uxx) + 4.0 * uxy_m * uxy_m);
-                    den = 2.0 * uxy_m;
-                } else {
-                    num = 2.0 * uxy_m;
-                    den = uxx - uyy + sqrt((uxx - uyy) * (uxx - uyy) + 4.0 * uxy_m * uxy_m);
-                }
-                p.orientation_deg = (180.0 / kPi) * atan(num / den);
-            }
+    }
+    return out_props;
+}
+
+Result<Array<RegionProps2D>> region_props_bw_2d(MatRef<u8> bw, i32 conn,
+                                                RegionPropFlags prop_flags, Allocator* alloc) {
+    if (bw.empty()) {
+        return ErrorCode::InvalidArgument;
+    }
+    const usize height = bw.rows();
+    const usize width = bw.cols();
+    if (conn != 4) {
+        conn = 8;
+    }
+    const bool need_moments = (prop_flags & RegionPropFlags::Ellipse) != RegionPropFlags::Basic;
+    const bool need_perim = (prop_flags & RegionPropFlags::Perimeter) != RegionPropFlags::Basic;
+
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
+    if (need_perim) {
+        Array<i32> labels(a);
+        labels.resize(bw.size());
+        KEEL_TRY_ASSIGN(const i32 num_k,
+                        bwlabel_2d(bw, conn, MutMatRef<i32>(labels.as_mut_ref(), height, width), a));
+        return region_props_2d(MatRef<i32>(labels.as_ref(), height, width), num_k, prop_flags, alloc);
+    }
+
+    Allocator* out_alloc = alloc ? alloc : default_allocator();
+    const ColumnRuns cr = extract_column_runs(bw, conn, a);
+    const usize k_cnt = as<usize>(cr.num_labels);
+    Array<RegionProps2D> out_props(out_alloc);
+    if (k_cnt == 0) {
+        return out_props;
+    }
+    out_props.resize(k_cnt);
+
+    Array<f64> sum_x(a);
+    sum_x.assign(k_cnt, 0.0);
+    Array<f64> sum_y(a);
+    sum_y.assign(k_cnt, 0.0);
+    Array<f64> sum_xx(a);
+    Array<f64> sum_yy(a);
+    Array<f64> sum_xy(a);
+    if (need_moments) {
+        sum_xx.assign(k_cnt, 0.0);
+        sum_yy.assign(k_cnt, 0.0);
+        sum_xy.assign(k_cnt, 0.0);
+    }
+    for (usize i = 0; i < k_cnt; ++i) {
+        out_props[i].min_col = Limits<i32>::kMax;
+        out_props[i].min_row = Limits<i32>::kMax;
+        out_props[i].max_col = Limits<i32>::kMin;
+        out_props[i].max_row = Limits<i32>::kMin;
+    }
+
+    for (const BwRun& run : cr.runs) {
+        const usize idx = as<usize>(run.label - 1);
+        RegionProps2D& p = out_props[idx];
+        const i64 len_i = as<i64>(run.r1 - run.r0 + 1);
+        p.area += len_i;
+        if (run.c < p.min_col) {
+            p.min_col = run.c;
         }
+        if (run.c > p.max_col) {
+            p.max_col = run.c;
+        }
+        if (run.r0 < p.min_row) {
+            p.min_row = run.r0;
+        }
+        if (run.r1 > p.max_row) {
+            p.max_row = run.r1;
+        }
+        const f64 len = as<f64>(len_i);
+        const f64 cf = as<f64>(run.c);
+        const f64 sy = as<f64>((len_i * as<i64>(run.r0 + run.r1)) / i64{2});
+        sum_x[idx] += len * cf;
+        sum_y[idx] += sy;
+        if (need_moments) {
+            sum_xx[idx] += len * cf * cf;
+            sum_yy[idx] += sum_sq_0_to(run.r1) - sum_sq_0_to(run.r0 - 1);
+            sum_xy[idx] += cf * sy;
+        }
+    }
+
+    for (usize idx = 0; idx < k_cnt; ++idx) {
+        finalize_region_props_row(out_props[idx], sum_x[idx], sum_y[idx], need_moments,
+                                  need_moments ? sum_xx[idx] : 0.0,
+                                  need_moments ? sum_yy[idx] : 0.0,
+                                  need_moments ? sum_xy[idx] : 0.0);
     }
     return out_props;
 }

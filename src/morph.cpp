@@ -4,10 +4,13 @@
 #include "keel/image.h"
 
 #include "bwmorph_luts.h"
+#include "image_kernels.h"
+#include "keel/algo.h"
 #include "keel/arena.h"
 #include "keel/array.h"
 #include "keel/hash_set.h"
 #include "keel/math.h"
+#include "keel/memory.h"
 #include "keel/static_array.h"
 
 namespace keel::image {
@@ -232,13 +235,9 @@ Error morph_flat_u8_impl(MatRef<u8> src_mat, MatRef<u8> se_mat, MutMatRef<u8> ds
                     u8* dcol = dst + as<usize>(oc) * height;
                     const u8* vcol = vert.data() + as<usize>(oc + dc) * height;
                     if constexpr (IsErode) {
-                        for (i32 r = 0; r < h; ++r) {
-                            dcol[r] = min(dcol[r], vcol[r]);
-                        }
+                        detail::min_inplace_u8(dcol, vcol, height);
                     } else {
-                        for (i32 r = 0; r < h; ++r) {
-                            dcol[r] = max(dcol[r], vcol[r]);
-                        }
+                        detail::max_inplace_u8(dcol, vcol, height);
                     }
                 }
             }
@@ -283,6 +282,7 @@ Error morph_flat_u8_impl(MatRef<u8> src_mat, MatRef<u8> se_mat, MutMatRef<u8> ds
     const u8 init_val = IsErode ? u8{255} : u8{0};
 
     if (ir1 > ir0 && ic1 > ic0) {
+        const usize interior_rows = as<usize>(ir1 - ir0);
         for (i32 oc = ic0; oc < ic1; ++oc) {
             u8* dcol = dst + as<usize>(oc) * height;
             for (i32 r = ir0; r < ir1; ++r) {
@@ -291,13 +291,9 @@ Error morph_flat_u8_impl(MatRef<u8> src_mat, MatRef<u8> se_mat, MutMatRef<u8> ds
             for (const Off& o : off) {
                 const u8* scol = src + as<usize>(oc + o.dc) * height + o.dr;
                 if constexpr (IsErode) {
-                    for (i32 r = ir0; r < ir1; ++r) {
-                        dcol[r] = min(dcol[r], scol[r]);
-                    }
+                    detail::min_inplace_u8(dcol + ir0, scol + ir0, interior_rows);
                 } else {
-                    for (i32 r = ir0; r < ir1; ++r) {
-                        dcol[r] = max(dcol[r], scol[r]);
-                    }
+                    detail::max_inplace_u8(dcol + ir0, scol + ir0, interior_rows);
                 }
             }
         }
@@ -876,12 +872,226 @@ Error morph_dilate(MatRef<u8> src, MatRef<u8> se, MutMatRef<u8> dst, Allocator* 
     return morph_flat_u8_impl<false>(src, se, dst, alloc);
 }
 
+template <bool IsErode>
+void reduce_shift_down_u64(u64* buf, usize nw, usize shift, u64 fill_w) noexcept {
+    const usize ws = shift / usize{64};
+    const u32 bs = as<u32>(shift & usize{63});
+    if (bs == u32{0}) {
+        for (usize i = 0; i < nw; ++i) {
+            const u64 v = (i + ws < nw) ? buf[i + ws] : fill_w;
+            if constexpr (IsErode) {
+                buf[i] &= v;
+            } else {
+                buf[i] |= v;
+            }
+        }
+        return;
+    }
+    const u32 inv_bs = u32{64} - bs;
+    for (usize i = 0; i < nw; ++i) {
+        const u64 w0 = (i + ws < nw) ? buf[i + ws] : fill_w;
+        const u64 w1 = (i + ws + usize{1} < nw) ? buf[i + ws + usize{1}] : fill_w;
+        const u64 v = (w0 >> bs) | (w1 << inv_bs);
+        if constexpr (IsErode) {
+            buf[i] &= v;
+        } else {
+            buf[i] |= v;
+        }
+    }
+}
+
+template <bool IsErode>
+Error morph_binary_impl(MatRef<u8> src_mat, MatRef<u8> se_mat, MutMatRef<u8> dst_mat,
+                        Allocator* alloc) {
+    if (src_mat.empty() || se_mat.empty() || dst_mat.rows() != src_mat.rows() ||
+        dst_mat.cols() != src_mat.cols()) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    const usize height = src_mat.rows();
+    const usize width = src_mat.cols();
+    const usize se_h = se_mat.rows();
+    const usize se_w = se_mat.cols();
+    const usize n = src_mat.size();
+    const ArrayRef<u8> se_col_major(se_mat.data(), se_mat.size());
+
+    const i32 w = as<i32>(width);
+    const i32 sh = as<i32>(se_h);
+    const i32 sw = as<i32>(se_w);
+    const i32 half_r = sh / 2;
+    const i32 half_c = sw / 2;
+    const u8* src = src_mat.data();
+    u8* dst = dst_mat.data();
+
+    ArenaTemp scratch = get_scratch(alloc);
+    if (!van_herk_eligible(se_col_major, sh, sw, half_r, half_c)) {
+        Array<u8> norm_src(n, scratch.allocator());
+        for (usize i = 0; i < n; ++i) {
+            norm_src[i] = (src[i] != u8{0}) ? u8{1} : u8{0};
+        }
+        return morph_flat_u8_impl<IsErode>(MatRef<u8>(norm_src.as_ref(), height, width), se_mat,
+                                           dst_mat, scratch.allocator());
+    }
+
+    struct Run {
+        i32 lo;
+        i32 hi;
+    };
+    Array<Run> runs(scratch.allocator());
+    Array<i32> col_run(scratch.allocator());
+    Array<i32> col_dc(scratch.allocator());
+    i32 min_lo = 0;
+    i32 max_hi = 0;
+    for (i32 kj = 0; kj < sw; ++kj) {
+        i32 ki_lo = -1;
+        i32 ki_hi = -1;
+        for (i32 ki = 0; ki < sh; ++ki) {
+            if (se_col_major[as<usize>(kj) * as<usize>(sh) + as<usize>(ki)] != u8{0}) {
+                if (ki_lo < 0) {
+                    ki_lo = ki;
+                }
+                ki_hi = ki;
+            }
+        }
+        if (ki_lo < 0) {
+            continue;
+        }
+        const i32 lo = ki_lo - half_r;
+        const i32 hi = ki_hi - half_r;
+        min_lo = min(min_lo, lo);
+        max_hi = max(max_hi, hi);
+        i32 rid = -1;
+        for (i32 t = 0; t < as<i32>(runs.size()); ++t) {
+            if (runs[as<usize>(t)].lo == lo && runs[as<usize>(t)].hi == hi) {
+                rid = t;
+                break;
+            }
+        }
+        if (rid < 0) {
+            rid = as<i32>(runs.size());
+            runs.push_back(Run{lo, hi});
+        }
+        col_run.push_back(rid);
+        col_dc.push_back(kj - half_c);
+    }
+
+    const usize words_per_col = (height + usize{63}) / usize{64};
+    const usize top_pad_words =
+        (min_lo < 0) ? ((as<usize>(-min_lo) + usize{63}) / usize{64}) : usize{0};
+    const usize bot_pad_words =
+        (max_hi > 0) ? ((as<usize>(max_hi) + usize{63}) / usize{64}) : usize{0};
+    const usize padded_words_per_col = top_pad_words + words_per_col + bot_pad_words;
+    const u64 pad_word = IsErode ? Limits<u64>::kMax : u64{0};
+    const u32 rem_bits = as<u32>(height & usize{63});
+    const u64 tail_mask = (rem_bits == u32{0}) ? Limits<u64>::kMax : low_bits_mask<u64>(rem_bits);
+
+    Array<u64> src_packed(width * padded_words_per_col, pad_word, scratch.allocator());
+    for (i32 c = 0; c < w; ++c) {
+        const u8* scol = src + as<usize>(c) * height;
+        u64* pcol = src_packed.data() + as<usize>(c) * padded_words_per_col + top_pad_words;
+        for (usize wi = 0; wi < words_per_col; ++wi) {
+            const usize r_base = wi * usize{64};
+            const usize avail = min(usize{64}, height - r_base);
+            u64 wv = (avail < usize{64} && IsErode) ? (Limits<u64>::kMax & ~tail_mask) : u64{0};
+            for (usize b = 0; b < avail; ++b) {
+                if (scol[r_base + b] != u8{0}) {
+                    wv |= (u64{1} << b);
+                }
+            }
+            pcol[wi] = wv;
+        }
+    }
+
+    Array<u64> dst_packed(width * words_per_col, pad_word, scratch.allocator());
+    Array<u64> vert_packed(width * words_per_col, scratch.allocator());
+    Array<u64> col_buf(padded_words_per_col, scratch.allocator());
+
+    for (i32 rid = 0; rid < as<i32>(runs.size()); ++rid) {
+        const i32 lo = runs[as<usize>(rid)].lo;
+        const i32 hi = runs[as<usize>(rid)].hi;
+        const usize k = as<usize>(hi - lo + 1);
+        const usize start_bit = as<usize>(as<isize>(top_pad_words * usize{64}) + as<isize>(lo));
+        const usize start_word = start_bit / usize{64};
+        const u32 start_rem = as<u32>(start_bit & usize{63});
+        const u32 inv_rem = (start_rem == u32{0}) ? u32{0} : (u32{64} - start_rem);
+
+        for (i32 c = 0; c < w; ++c) {
+            const u64* scol = src_packed.data() + as<usize>(c) * padded_words_per_col;
+            u64* cb = col_buf.data();
+            mem_copy(cb, scol, padded_words_per_col * sizeof(u64));
+
+            usize step = usize{1};
+            while (step * usize{2} <= k) {
+                reduce_shift_down_u64<IsErode>(cb, padded_words_per_col, step, pad_word);
+                step *= usize{2};
+            }
+            if (step < k) {
+                reduce_shift_down_u64<IsErode>(cb, padded_words_per_col, k - step, pad_word);
+            }
+
+            u64* vcol = vert_packed.data() + as<usize>(c) * words_per_col;
+            if (start_rem == u32{0}) {
+                mem_copy(vcol, cb + start_word, words_per_col * sizeof(u64));
+            } else {
+                for (usize wi = 0; wi < words_per_col; ++wi) {
+                    const u64 w0 = cb[start_word + wi] >> start_rem;
+                    const u64 w1 = (start_word + wi + usize{1} < padded_words_per_col)
+                                       ? (cb[start_word + wi + usize{1}] << inv_rem)
+                                       : u64{0};
+                    vcol[wi] = w0 | w1;
+                }
+            }
+        }
+
+        for (i32 ci = 0; ci < as<i32>(col_run.size()); ++ci) {
+            if (col_run[as<usize>(ci)] != rid) {
+                continue;
+            }
+            const i32 dc = col_dc[as<usize>(ci)];
+            const i32 oc0 = max(i32{0}, -dc);
+            const i32 oc1 = min(w, w - dc);
+            if (oc1 <= oc0) {
+                continue;
+            }
+            const usize span_words = as<usize>(oc1 - oc0) * words_per_col;
+            u64* dptr = dst_packed.data() + as<usize>(oc0) * words_per_col;
+            const u64* vptr = vert_packed.data() + as<usize>(oc0 + dc) * words_per_col;
+            if constexpr (IsErode) {
+                detail::and_inplace_u64(dptr, vptr, span_words);
+            } else {
+                detail::or_inplace_u64(dptr, vptr, span_words);
+            }
+        }
+    }
+
+    for (i32 c = 0; c < w; ++c) {
+        const u64* dcol_w = dst_packed.data() + as<usize>(c) * words_per_col;
+        u8* dcol = dst + as<usize>(c) * height;
+        for (usize wi = 0; wi < words_per_col; ++wi) {
+            const usize r_base = wi * usize{64};
+            const usize avail = min(usize{64}, height - r_base);
+            const u64 wv = dcol_w[wi];
+            for (usize b = 0; b < avail; ++b) {
+                dcol[r_base + b] = as<u8>((wv >> b) & u64{1});
+            }
+        }
+    }
+    return Error::ok();
+}
+
 Error morph_erode(MatRef<f64> src, MatRef<u8> se, MutMatRef<f64> dst) noexcept {
     return morph_flat_f64_impl<true>(src, se, dst);
 }
 
 Error morph_dilate(MatRef<f64> src, MatRef<u8> se, MutMatRef<f64> dst) noexcept {
     return morph_flat_f64_impl<false>(src, se, dst);
+}
+
+Error morph_erode_binary(MatRef<u8> src, MatRef<u8> se, MutMatRef<u8> dst, Allocator* alloc) {
+    return morph_binary_impl<true>(src, se, dst, alloc);
+}
+
+Error morph_dilate_binary(MatRef<u8> src, MatRef<u8> se, MutMatRef<u8> dst, Allocator* alloc) {
+    return morph_binary_impl<false>(src, se, dst, alloc);
 }
 
 Error imreconstruct(MatRef<f64> marker, MatRef<f64> mask, i32 conn, MutMatRef<f64> out,
@@ -937,55 +1147,62 @@ Error imreconstruct(MatRef<f64> marker, MatRef<f64> mask, i32 conn, MutMatRef<f6
     };
 
     // Raster pass (causal neighbors with q < i).
-    for (usize i = 0; i < n; ++i) {
-        const i32 r = as<i32>(i % height);
-        const i32 c = as<i32>(i / height);
-        f64 m = out_col_major[i];
-        for (i32 k = 0; k < nnb; ++k) {
-            const i32 nr = r + nbr[k].dr;
-            const i32 nc = c + nbr[k].dc;
-            if (nr < 0 || nr >= hi || nc < 0 || nc >= wi) {
-                continue;
+    for (i32 c = 0; c < wi; ++c) {
+        const usize col_off = as<usize>(c) * height;
+        for (i32 r = 0; r < hi; ++r) {
+            const usize i = col_off + as<usize>(r);
+            f64 m = out_col_major[i];
+            for (i32 k = 0; k < nnb; ++k) {
+                const i32 nr = r + nbr[k].dr;
+                const i32 nc = c + nbr[k].dc;
+                if (nr < 0 || nr >= hi || nc < 0 || nc >= wi) {
+                    continue;
+                }
+                const usize q = idx_of(nr, nc);
+                if (q < i && out_col_major[q] > m) {
+                    m = out_col_major[q];
+                }
             }
-            const usize q = idx_of(nr, nc);
-            if (q < i && out_col_major[q] > m) {
-                m = out_col_major[q];
-            }
+            out_col_major[i] = min(m, mask_ref[i]);
         }
-        out_col_major[i] = min(m, mask_ref[i]);
     }
 
     // Anti-raster pass (anti-causal neighbors with q > i) + FIFO seeding.
-    Array<usize> fifo(scratch.allocator());
-    fifo.reserve(n);
-    for (usize ii = n; ii-- > 0;) {
-        const usize i = ii;
-        const i32 r = as<i32>(i % height);
-        const i32 c = as<i32>(i / height);
-        f64 m = out_col_major[i];
-        for (i32 k = 0; k < nnb; ++k) {
-            const i32 nr = r + nbr[k].dr;
-            const i32 nc = c + nbr[k].dc;
-            if (nr < 0 || nr >= hi || nc < 0 || nc >= wi) {
-                continue;
+    struct ReconPix {
+        i32 r;
+        i32 c;
+    };
+    Array<ReconPix> fifo(scratch.allocator());
+    fifo.reserve(n / 8 + 1);
+    for (i32 c = wi - 1; c >= 0; --c) {
+        const usize col_off = as<usize>(c) * height;
+        for (i32 r = hi - 1; r >= 0; --r) {
+            const usize i = col_off + as<usize>(r);
+            f64 m = out_col_major[i];
+            for (i32 k = 0; k < nnb; ++k) {
+                const i32 nr = r + nbr[k].dr;
+                const i32 nc = c + nbr[k].dc;
+                if (nr < 0 || nr >= hi || nc < 0 || nc >= wi) {
+                    continue;
+                }
+                const usize q = idx_of(nr, nc);
+                if (q > i && out_col_major[q] > m) {
+                    m = out_col_major[q];
+                }
             }
-            const usize q = idx_of(nr, nc);
-            if (q > i && out_col_major[q] > m) {
-                m = out_col_major[q];
-            }
-        }
-        out_col_major[i] = min(m, mask_ref[i]);
-        for (i32 k = 0; k < nnb; ++k) {
-            const i32 nr = r + nbr[k].dr;
-            const i32 nc = c + nbr[k].dc;
-            if (nr < 0 || nr >= hi || nc < 0 || nc >= wi) {
-                continue;
-            }
-            const usize q = idx_of(nr, nc);
-            if (q > i && out_col_major[q] < out_col_major[i] &&
-                out_col_major[q] < mask_ref[q]) {
-                fifo.push_back(i);
-                break;
+            out_col_major[i] = min(m, mask_ref[i]);
+            for (i32 k = 0; k < nnb; ++k) {
+                const i32 nr = r + nbr[k].dr;
+                const i32 nc = c + nbr[k].dc;
+                if (nr < 0 || nr >= hi || nc < 0 || nc >= wi) {
+                    continue;
+                }
+                const usize q = idx_of(nr, nc);
+                if (q > i && out_col_major[q] < out_col_major[i] &&
+                    out_col_major[q] < mask_ref[q]) {
+                    fifo.push_back(ReconPix{r, c});
+                    break;
+                }
             }
         }
     }
@@ -993,20 +1210,19 @@ Error imreconstruct(MatRef<f64> marker, MatRef<f64> mask, i32 conn, MutMatRef<f6
     // FIFO propagation pass.
     usize head = 0;
     while (head < fifo.size()) {
-        const usize p = fifo[head++];
-        const i32 r = as<i32>(p % height);
-        const i32 c = as<i32>(p / height);
-        const f64 jp = out_col_major[p];
+        const ReconPix p = fifo[head++];
+        const usize pi = idx_of(p.r, p.c);
+        const f64 jp = out_col_major[pi];
         for (i32 k = 0; k < nnb; ++k) {
-            const i32 nr = r + nbr[k].dr;
-            const i32 nc = c + nbr[k].dc;
+            const i32 nr = p.r + nbr[k].dr;
+            const i32 nc = p.c + nbr[k].dc;
             if (nr < 0 || nr >= hi || nc < 0 || nc >= wi) {
                 continue;
             }
             const usize q = idx_of(nr, nc);
             if (out_col_major[q] < jp && out_col_major[q] < mask_ref[q]) {
                 out_col_major[q] = min(jp, mask_ref[q]);
-                fifo.push_back(q);
+                fifo.push_back(ReconPix{nr, nc});
             }
         }
     }
@@ -1023,27 +1239,103 @@ Error imfill_holes(MatRef<u8> bw, i32 conn, MutMatRef<u8> out, Allocator* alloc)
     const usize n = bw.size();
     const u8* bw_col_major = bw.data();
     u8* out_col_major = out.data();
+    if (conn != 4) {
+        conn = 8;
+    }
+
+    if (height <= 2 || width <= 2) {
+        for (usize i = 0; i < n; ++i) {
+            out_col_major[i] = (bw_col_major[i] != u8{0}) ? u8{1} : u8{0};
+        }
+        return Error::ok();
+    }
+
+    const i32 h = as<i32>(height);
+    const i32 w = as<i32>(width);
+    const i32 diag = (conn == 8) ? 1 : 0;
 
     ArenaTemp scratch = get_scratch(alloc);
-    Array<f64> marker(n, scratch.allocator());
-    Array<f64> mask(n, scratch.allocator());
-    Array<f64> recon(n, scratch.allocator());
-    for (usize c = 0; c < width; ++c) {
-        for (usize r = 0; r < height; ++r) {
-            const usize idx = c * height + r;
-            const bool fg = (bw_col_major[idx] != 0);
-            mask[idx] = fg ? 0.0 : 1.0;
-            const bool on_rim = (r == 0 || c == 0 || r + 1 == height || c + 1 == width);
-            marker[idx] = (on_rim && !fg) ? 1.0 : 0.0;
+    Array<u8> ext(n, u8{0}, scratch.allocator());
+    u8* ext_data = ext.data();
+
+    struct Span {
+        i32 c;
+        i32 r0;
+        i32 r1;
+    };
+    Array<Span> stack(scratch.allocator());
+    stack.reserve(width * 2 + height * 2);
+
+    auto expand_col_span = [&](i32 c, i32 r, const u8* bw_col, u8* ext_col) {
+        i32 r0 = r;
+        while (r0 > 0 && bw_col[r0 - 1] == u8{0} && ext_col[r0 - 1] == u8{0}) {
+            --r0;
+        }
+        i32 r1 = r;
+        while (r1 + 1 < h && bw_col[r1 + 1] == u8{0} && ext_col[r1 + 1] == u8{0}) {
+            ++r1;
+        }
+        fill(ext_col + r0, ext_col + r1 + 1, u8{1});
+        stack.push_back(Span{c, r0, r1});
+        return r1;
+    };
+
+    // Seed vertical borders (left & right columns).
+    {
+        const u8* bw_l = bw_col_major;
+        u8* ext_l = ext_data;
+        for (i32 r = 0; r < h; ++r) {
+            if (bw_l[r] == u8{0} && ext_l[r] == u8{0}) {
+                r = expand_col_span(0, r, bw_l, ext_l);
+            }
+        }
+        const usize r_off = as<usize>(w - 1) * height;
+        const u8* bw_r = bw_col_major + r_off;
+        u8* ext_r = ext_data + r_off;
+        for (i32 r = 0; r < h; ++r) {
+            if (bw_r[r] == u8{0} && ext_r[r] == u8{0}) {
+                r = expand_col_span(w - 1, r, bw_r, ext_r);
+            }
         }
     }
-    KEEL_TRY(imreconstruct(MatRef<f64>(marker.as_ref(), height, width),
-                           MatRef<f64>(mask.as_ref(), height, width), conn,
-                           MutMatRef<f64>(recon.as_mut_ref(), height, width),
-                           scratch.allocator()));
-    for (usize i = 0; i < n; ++i) {
-        out_col_major[i] = (recon[i] != 0.0) ? u8{0} : u8{1};
+
+    // Seed horizontal borders (top & bottom rows of interior columns).
+    for (i32 c = 1; c + 1 < w; ++c) {
+        const usize col_off = as<usize>(c) * height;
+        const u8* bw_col = bw_col_major + col_off;
+        u8* ext_col = ext_data + col_off;
+        if (bw_col[0] == u8{0} && ext_col[0] == u8{0}) {
+            (void)expand_col_span(c, 0, bw_col, ext_col);
+        }
+        if (bw_col[h - 1] == u8{0} && ext_col[h - 1] == u8{0}) {
+            (void)expand_col_span(c, h - 1, bw_col, ext_col);
+        }
     }
+
+    // Column-span flood fill over exterior background.
+    while (!stack.empty()) {
+        const Span s = stack.back();
+        stack.pop_back();
+        const i32 nr0 = max(i32{0}, s.r0 - diag);
+        const i32 nr1 = min(h - 1, s.r1 + diag);
+        const i32 ncs[2] = {s.c - 1, s.c + 1};
+        for (i32 side = 0; side < 2; ++side) {
+            const i32 nc = ncs[side];
+            if (nc < 0 || nc >= w) {
+                continue;
+            }
+            const usize col_off = as<usize>(nc) * height;
+            const u8* bw_col = bw_col_major + col_off;
+            u8* ext_col = ext_data + col_off;
+            for (i32 r = nr0; r <= nr1; ++r) {
+                if (bw_col[r] == u8{0} && ext_col[r] == u8{0}) {
+                    r = expand_col_span(nc, r, bw_col, ext_col);
+                }
+            }
+        }
+    }
+
+    detail::invert_nonzero_to_u8(ext_data, out_col_major, n);
     return Error::ok();
 }
 

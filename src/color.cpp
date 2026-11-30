@@ -1,5 +1,6 @@
 #include "keel/image.h"
 
+#include "image_kernels.h"
 #include "keel/algo.h"
 #include "keel/arena.h"
 #include "keel/hash_map.h"
@@ -10,10 +11,6 @@
 namespace keel::image {
 
 namespace {
-
-constexpr f64 kLumaR = 0.298936021293775;
-constexpr f64 kLumaG = 0.587043074451121;
-constexpr f64 kLumaB = 0.114020904255103;
 
 constexpr f64 kXyzXn = 0.95047;
 constexpr f64 kXyzYn = 1.00000;
@@ -59,7 +56,7 @@ Error apply_planar3(ArrayRef<f64> a, ArrayRef<f64> b, ArrayRef<f64> c, MutArrayR
 } // namespace
 
 f64 rgb_to_gray(f64 r, f64 g, f64 b) noexcept {
-    return kLumaR * r + kLumaG * g + kLumaB * b;
+    return detail::kLumaR * r + detail::kLumaG * g + detail::kLumaB * b;
 }
 
 f64 srgb_to_linear(f64 c) noexcept {
@@ -207,9 +204,23 @@ Error rgb_to_gray_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
     if (g.size() != n || b.size() != n || gray.size() < n) {
         return Error{ErrorCode::InvalidArgument, 0};
     }
-    for (usize i = 0; i < n; ++i) {
-        gray[i] = kLumaR * r[i] + kLumaG * g[i] + kLumaB * b[i];
+    if (n == 0) {
+        return Error::ok();
     }
+    detail::rgb_to_gray_f64(r.data(), g.data(), b.data(), gray.data(), n);
+    return Error::ok();
+}
+
+Error rgb_to_gray_planar(ArrayRef<f32> r, ArrayRef<f32> g, ArrayRef<f32> b,
+                         MutArrayRef<f32> gray) noexcept {
+    const usize n = r.size();
+    if (g.size() != n || b.size() != n || gray.size() < n) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    if (n == 0) {
+        return Error::ok();
+    }
+    detail::rgb_to_gray_f32(r.data(), g.data(), b.data(), gray.data(), n);
     return Error::ok();
 }
 
@@ -219,12 +230,36 @@ Error rgb_to_gray_planar(ArrayRef<u8> r, ArrayRef<u8> g, ArrayRef<u8> b,
     if (g.size() != n || b.size() != n || gray.size() < n) {
         return Error{ErrorCode::InvalidArgument, 0};
     }
-    for (usize i = 0; i < n; ++i) {
-        const f64 y = kLumaR * as<f64>(r[i]) + kLumaG * as<f64>(g[i]) +
-                      kLumaB * as<f64>(b[i]);
-        const f64 clamped = keel::clamp(keel::round(y), 0.0, 255.0);
-        gray[i] = as<u8>(clamped);
+    if (n == 0) {
+        return Error::ok();
     }
+    detail::rgb_to_gray_u8(r.data(), g.data(), b.data(), gray.data(), n);
+    return Error::ok();
+}
+
+Error rgb_to_gray_planar(ArrayRef<u16> r, ArrayRef<u16> g, ArrayRef<u16> b,
+                         MutArrayRef<u16> gray) noexcept {
+    const usize n = r.size();
+    if (g.size() != n || b.size() != n || gray.size() < n) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    if (n == 0) {
+        return Error::ok();
+    }
+    detail::rgb_to_gray_u16(r.data(), g.data(), b.data(), gray.data(), n);
+    return Error::ok();
+}
+
+Error rgb_to_gray_planar(ArrayRef<i16> r, ArrayRef<i16> g, ArrayRef<i16> b,
+                         MutArrayRef<i16> gray) noexcept {
+    const usize n = r.size();
+    if (g.size() != n || b.size() != n || gray.size() < n) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    if (n == 0) {
+        return Error::ok();
+    }
+    detail::rgb_to_gray_i16(r.data(), g.data(), b.data(), gray.data(), n);
     return Error::ok();
 }
 

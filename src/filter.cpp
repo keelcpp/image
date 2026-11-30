@@ -3,6 +3,7 @@
 
 #include "keel/image.h"
 
+#include "image_kernels.h"
 #include "keel/algo.h"
 #include "keel/arena.h"
 #include "keel/array.h"
@@ -657,22 +658,8 @@ Error imfilter_2d(MatRef<f64> img, MatRef<f64> kernel, const ImfilterOptions& op
     const i32 ic1 = min(w, w - kw + 1 + half_c);
 
     if (ir1 > ir0 && ic1 > ic0) {
-        for (i32 oc = ic0; oc < ic1; ++oc) {
-            f64* dcol = dst + as<usize>(oc) * height;
-            for (i32 r = ir0; r < ir1; ++r) {
-                dcol[r] = 0.0;
-            }
-            for (i32 kj = 0; kj < kw; ++kj) {
-                const i32 c_in = oc + kj - half_c;
-                for (i32 ki = 0; ki < kh; ++ki) {
-                    const f64 wt = get_k(ki, kj);
-                    const f64* scol = src + as<usize>(c_in) * height + (ki - half_r);
-                    for (i32 r = ir0; r < ir1; ++r) {
-                        dcol[r] += wt * scol[r];
-                    }
-                }
-            }
-        }
+        detail::imfilter_interior_f64(src, dst, height, ic0, ic1, ir0, ir1, kh, kw,
+                                      half_r, half_c, kdata, opts.flip_kernel);
     }
 
     for (i32 oc = 0; oc < w; ++oc) {

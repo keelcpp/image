@@ -269,8 +269,14 @@ template <typename Img, typename T>
 
 [[nodiscard]] Error rgb_to_gray_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
                                        MutArrayRef<f64> gray) noexcept;
+[[nodiscard]] Error rgb_to_gray_planar(ArrayRef<f32> r, ArrayRef<f32> g, ArrayRef<f32> b,
+                                       MutArrayRef<f32> gray) noexcept;
 [[nodiscard]] Error rgb_to_gray_planar(ArrayRef<u8> r, ArrayRef<u8> g, ArrayRef<u8> b,
                                        MutArrayRef<u8> gray) noexcept;
+[[nodiscard]] Error rgb_to_gray_planar(ArrayRef<u16> r, ArrayRef<u16> g, ArrayRef<u16> b,
+                                       MutArrayRef<u16> gray) noexcept;
+[[nodiscard]] Error rgb_to_gray_planar(ArrayRef<i16> r, ArrayRef<i16> g, ArrayRef<i16> b,
+                                       MutArrayRef<i16> gray) noexcept;
 
 [[nodiscard]] Error rgb_to_hsv_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b,
                                       MutArrayRef<f64> h, MutArrayRef<f64> s,
@@ -875,13 +881,18 @@ struct StrelMask {
                                            Allocator* alloc = nullptr);
 [[nodiscard]] Result<StrelMask> strel_line(f64 length, f64 theta_deg, Allocator* alloc = nullptr);
 
-// Flat structuring element erosion/dilation on column-major u8 or f64 images.
+// Flat structuring element erosion/dilation on column-major u8 or f64 images,
+// plus bit-packed binary 0/non-zero masks.
 [[nodiscard]] Error morph_erode(MatRef<u8> src, MatRef<u8> se, MutMatRef<u8> dst,
                                 Allocator* alloc = nullptr);
 [[nodiscard]] Error morph_dilate(MatRef<u8> src, MatRef<u8> se, MutMatRef<u8> dst,
                                  Allocator* alloc = nullptr);
 [[nodiscard]] Error morph_erode(MatRef<f64> src, MatRef<u8> se, MutMatRef<f64> dst) noexcept;
 [[nodiscard]] Error morph_dilate(MatRef<f64> src, MatRef<u8> se, MutMatRef<f64> dst) noexcept;
+[[nodiscard]] Error morph_erode_binary(MatRef<u8> src, MatRef<u8> se, MutMatRef<u8> dst,
+                                       Allocator* alloc = nullptr);
+[[nodiscard]] Error morph_dilate_binary(MatRef<u8> src, MatRef<u8> se, MutMatRef<u8> dst,
+                                        Allocator* alloc = nullptr);
 
 // Morphological reconstruction by dilation (Vincent 1993 fast hybrid algorithm).
 [[nodiscard]] Error imreconstruct(MatRef<f64> marker, MatRef<f64> mask, i32 conn,
@@ -1263,9 +1274,12 @@ struct BoundariesResult {
 [[nodiscard]] Result<f64> region_perimeter_2d(MatRef<i32> labels, i32 label, i32 start_row,
                                               i32 start_col, Allocator* alloc = nullptr);
 
-// Per-region geometric descriptors from a 1..num_labels label image.
+// Per-region geometric descriptors from a 1..num_labels label image or binary mask.
 [[nodiscard]] Result<Array<RegionProps2D>> region_props_2d(
     MatRef<i32> labels, i32 num_labels, RegionPropFlags prop_flags = RegionPropFlags::Basic,
+    Allocator* alloc = nullptr);
+[[nodiscard]] Result<Array<RegionProps2D>> region_props_bw_2d(
+    MatRef<u8> bw, i32 conn = 8, RegionPropFlags prop_flags = RegionPropFlags::Basic,
     Allocator* alloc = nullptr);
 
 // Component attribute evaluation (supports all 17 bwpropfilt attributes on CSR pixel lists).
@@ -1376,6 +1390,8 @@ struct FindCirclesOptions {
 
 // 2D edge detection (`thresh` NaN => automatic threshold).
 [[nodiscard]] Error edge_2d(MatRef<f64> img, EdgeMethod method, f64 thresh, MutMatRef<u8> out,
+                            Allocator* alloc = nullptr);
+[[nodiscard]] Error edge_2d(MatRef<u8> img, EdgeMethod method, f64 thresh, MutMatRef<u8> out,
                             Allocator* alloc = nullptr);
 
 // Harris / Shi-Tomasi corner response matrix (`filter_coef` empty => default 5-tap Gaussian).

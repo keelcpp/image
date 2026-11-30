@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
-project(keel_image VERSION 1.1.0 LANGUAGES CXX)
+project(keel_image VERSION 1.2.0 LANGUAGES CXX)
 
+option(KEEL_IMAGE_WITH_HIGHWAY "Enable Google Highway SIMD acceleration in keel_image" ON)
 option(KEEL_IMAGE_NO_EXCEPTIONS_RTTI "Compile keel_image without C++ exceptions and RTTI" OFF)
 option(KEEL_IMAGE_BUILD_TESTS "Build keel_image unit tests and header purity checks" ${PROJECT_IS_TOP_LEVEL})
 
@@ -43,7 +44,35 @@ if(NOT TARGET keel::fft)
     FetchContent_MakeAvailable(keel_fft)
 endif()
 
-add_library(keel_image STATIC
+if(KEEL_IMAGE_WITH_HIGHWAY)
+    if(NOT TARGET hwy)
+        find_package(hwy QUIET CONFIG)
+        if(TARGET hwy::hwy AND NOT TARGET hwy)
+            add_library(hwy ALIAS hwy::hwy)
+        endif()
+    endif()
+    if(NOT TARGET hwy)
+        include(FetchContent)
+        set(HWY_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+        set(HWY_ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
+        set(HWY_ENABLE_INSTALL ON CACHE BOOL "" FORCE)
+        set(HWY_ENABLE_CONTRIB OFF CACHE BOOL "" FORCE)
+        set(_keel_image_saved_warn_deprecated "${CMAKE_WARN_DEPRECATED}")
+        set(CMAKE_WARN_DEPRECATED OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(
+            highway
+            GIT_REPOSITORY https://github.com/google/highway.git
+            GIT_TAG        1.2.0
+            GIT_SHALLOW    TRUE
+        )
+        FetchContent_MakeAvailable(highway)
+        if(DEFINED _keel_image_saved_warn_deprecated AND NOT "${_keel_image_saved_warn_deprecated}" STREQUAL "")
+            set(CMAKE_WARN_DEPRECATED "${_keel_image_saved_warn_deprecated}" CACHE BOOL "" FORCE)
+        endif()
+    endif()
+endif()
+
+set(KEEL_IMAGE_SOURCES
     src/color.cpp
     src/quality.cpp
     src/threshold.cpp
@@ -65,12 +94,27 @@ add_library(keel_image STATIC
     src/features.cpp
     src/segment.cpp
 )
+if(KEEL_IMAGE_WITH_HIGHWAY)
+    list(APPEND KEEL_IMAGE_SOURCES src/image_highway.cpp)
+else()
+    list(APPEND KEEL_IMAGE_SOURCES src/image_portable.cpp)
+endif()
+
+add_library(keel_image STATIC ${KEEL_IMAGE_SOURCES})
 add_library(keel::image ALIAS keel_image)
 
 target_link_libraries(keel_image
     PUBLIC keel::keel
     PRIVATE keel::fft
 )
+if(KEEL_IMAGE_WITH_HIGHWAY)
+    target_link_libraries(keel_image PRIVATE hwy)
+    target_compile_definitions(keel_image PRIVATE KEEL_IMAGE_WITH_HIGHWAY=1)
+    get_target_property(_keel_image_hwy_inc hwy INTERFACE_INCLUDE_DIRECTORIES)
+    if(_keel_image_hwy_inc)
+        target_include_directories(keel_image SYSTEM PRIVATE ${_keel_image_hwy_inc})
+    endif()
+endif()
 
 target_compile_features(keel_image PUBLIC cxx_std_20)
 set_target_properties(keel_image PROPERTIES
@@ -80,13 +124,16 @@ set_target_properties(keel_image PROPERTIES
     POSITION_INDEPENDENT_CODE ON
 )
 
-target_include_directories(keel_image PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
+target_include_directories(keel_image
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
 
 if(MSVC)
-    target_compile_options(keel_image PRIVATE /W4 /utf-8)
+    target_compile_options(keel_image PRIVATE /W4 /utf-8 /bigobj)
     if(KEEL_IMAGE_NO_EXCEPTIONS_RTTI)
         string(REGEX REPLACE "/EH[a-z]+" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
         string(REGEX REPLACE "/GR" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
@@ -110,6 +157,7 @@ if(COMMAND keel_enforce_guidelines)
         BAN_RAW_INTS ALL
         BAN_RAW_FLOATS ALL
         HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        ALLOWED_ANGLE_PREFIXES "hwy/"
         STANDALONE_HEADERS ${KEEL_IMAGE_BUILD_TESTS}
         TEST_NAME test_guidelines_headers
         WARNINGS OFF
