@@ -3,6 +3,7 @@ project(keel_image VERSION 1.3.0 LANGUAGES CXX)
 
 option(KEEL_IMAGE_WITH_HIGHWAY "Enable Google Highway SIMD acceleration in keel_image" ON)
 option(KEEL_IMAGE_NO_EXCEPTIONS_RTTI "Compile keel_image without C++ exceptions and RTTI" OFF)
+option(KEEL_IMAGE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors in keel_image" ${PROJECT_IS_TOP_LEVEL})
 option(KEEL_IMAGE_BUILD_TESTS "Build keel_image unit tests and header purity checks" ${PROJECT_IS_TOP_LEVEL})
 
 if(NOT TARGET keel::keel)
@@ -19,7 +20,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        6c96ea217ed15efa7fba91b1ac893c680415b7ef
+        GIT_TAG        befcdeb5e42861791535c3a22948cf14f3b50241
     )
     FetchContent_MakeAvailable(keel)
 endif()
@@ -39,7 +40,7 @@ if(NOT TARGET keel::fft)
     FetchContent_Declare(
         keel_fft
         GIT_REPOSITORY https://github.com/keelcpp/fft.git
-        GIT_TAG        702a18bbed10b78dfc5e1814f62373a8a55b9717
+        GIT_TAG        2ffc245dfc7a236ff79c1801c800ca8f881772f1
     )
     FetchContent_MakeAvailable(keel_fft)
 endif()
@@ -133,7 +134,7 @@ target_include_directories(keel_image
 )
 
 if(MSVC)
-    target_compile_options(keel_image PRIVATE /W4 /utf-8 /bigobj)
+    target_compile_options(keel_image PRIVATE /bigobj)
     if(KEEL_IMAGE_NO_EXCEPTIONS_RTTI)
         string(REGEX REPLACE "/EH[a-z]+" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
         string(REGEX REPLACE "/GR" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
@@ -141,7 +142,6 @@ if(MSVC)
         target_compile_definitions(keel_image PUBLIC _HAS_EXCEPTIONS=0)
     endif()
 else()
-    target_compile_options(keel_image PRIVATE -Wall -Wextra -Wpedantic)
     if(KEEL_IMAGE_NO_EXCEPTIONS_RTTI)
         target_compile_options(keel_image PUBLIC -fno-exceptions -fno-rtti)
     endif()
@@ -151,18 +151,21 @@ if(KEEL_IMAGE_BUILD_TESTS)
     enable_testing()
 endif()
 
-if(COMMAND keel_enforce_guidelines)
-    keel_enforce_guidelines(keel_image
-        SCOPE ALL
-        BAN_RAW_INTS ALL
-        BAN_RAW_FLOATS ALL
-        HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
-        ALLOWED_ANGLE_PREFIXES "hwy/"
-        STANDALONE_HEADERS ${KEEL_IMAGE_BUILD_TESTS}
-        TEST_NAME test_guidelines_headers
-        WARNINGS OFF
-    )
-endif()
+keel_enforce_guidelines(keel_image
+    SCOPE ALL
+    BAN_STL ON
+    BAN_RAW_INTS ALL
+    BAN_RAW_FLOATS ALL
+    BAN_ARITHMETIC_STATIC_CAST ALL
+    ALLOW_STDEXCEPT OFF
+    HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    SCAN_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    ALLOWED_ANGLE_PREFIXES "hwy/"
+    STANDALONE_HEADERS ${KEEL_IMAGE_BUILD_TESTS}
+    TEST_NAME test_guidelines_headers
+    WARNINGS ON
+    WARNINGS_AS_ERRORS ${KEEL_IMAGE_WARNINGS_AS_ERRORS}
+)
 
 include(CMakePackageConfigHelpers)
 install(TARGETS keel_image EXPORT keel_imageTargets
@@ -195,19 +198,16 @@ install(FILES
 if(KEEL_IMAGE_BUILD_TESTS)
     add_executable(test_image tests/test_image.cpp)
     target_link_libraries(test_image PRIVATE keel::image)
-    if(MSVC)
-        target_compile_options(test_image PRIVATE /W4 /utf-8)
-    else()
-        target_compile_options(test_image PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-    if(COMMAND keel_enforce_guidelines)
-        keel_enforce_guidelines(test_image
-            SCOPE ALL
-            BAN_RAW_INTS ALL
-            BAN_RAW_FLOATS ALL
-            WARNINGS OFF
-        )
-    endif()
+    keel_enforce_guidelines(test_image
+        SCOPE ALL
+        BAN_STL ON
+        BAN_RAW_INTS ALL
+        BAN_RAW_FLOATS ALL
+        BAN_ARITHMETIC_STATIC_CAST ALL
+        ALLOW_STDEXCEPT OFF
+        WARNINGS ON
+        WARNINGS_AS_ERRORS ${KEEL_IMAGE_WARNINGS_AS_ERRORS}
+    )
     add_test(NAME test_image COMMAND test_image)
 
     get_target_property(KEEL_CORE_INC_DIRS keel::keel INTERFACE_INCLUDE_DIRECTORIES)
