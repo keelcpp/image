@@ -1237,6 +1237,30 @@ enum class RegionAttr : u8 {
 [[nodiscard]] Result<i32> bwlabel_3d(VolRef<u8> vol, i32 conn, MutVolRef<i32> out_labels,
                                      Allocator* alloc = nullptr);
 
+// Contiguous vertical foreground span [r0..r1] in column `c` with canonical
+// 1..num_labels component id, ordered lexicographically by (c, r0).
+struct BwColumnRun {
+    i32 c = 0;
+    i32 r0 = 0;
+    i32 r1 = 0;
+    i32 label = 0;
+};
+
+struct BwColumnRunsResult {
+    i32 num_labels = 0;
+    Array<BwColumnRun> runs;
+
+    BwColumnRunsResult() noexcept = default;
+    explicit BwColumnRunsResult(Allocator* alloc) noexcept : runs(alloc) {}
+    BwColumnRunsResult(i32 num_labels_in, Array<BwColumnRun> runs_in) noexcept
+        : num_labels(num_labels_in), runs(keel::move(runs_in)) {}
+};
+
+// Extract connected-component column runs directly from a 2D binary mask
+// without materializing a full H*W label matrix.
+[[nodiscard]] Result<BwColumnRunsResult> bw_column_runs_2d(
+    MatRef<u8> bw, i32 conn = 8, Allocator* alloc = nullptr);
+
 // Binary perimeter, area opening, area filter, seed-based component selection, Euler number.
 [[nodiscard]] Error bwperim_2d(MatRef<u8> bw, i32 conn, MutMatRef<u8> out) noexcept;
 [[nodiscard]] Error bwareaopen_2d(MatRef<u8> bw, i32 min_area, i32 conn, MutMatRef<u8> out,
@@ -1279,6 +1303,23 @@ struct BoundariesResult {
     MatRef<i32> labels, i32 num_labels, RegionPropFlags prop_flags = RegionPropFlags::Basic,
     Allocator* alloc = nullptr);
 [[nodiscard]] Result<Array<RegionProps2D>> region_props_bw_2d(
+    MatRef<u8> bw, i32 conn = 8, RegionPropFlags prop_flags = RegionPropFlags::Basic,
+    Allocator* alloc = nullptr);
+
+struct RegionPropsBwRunsResult {
+    Array<RegionProps2D> props;
+    Array<BwColumnRun> runs;
+
+    RegionPropsBwRunsResult() noexcept = default;
+    explicit RegionPropsBwRunsResult(Allocator* alloc) noexcept : props(alloc), runs(alloc) {}
+    RegionPropsBwRunsResult(Array<RegionProps2D> props_in, Array<BwColumnRun> runs_in) noexcept
+        : props(keel::move(props_in)), runs(keel::move(runs_in)) {}
+};
+
+// Compute RegionProps2D descriptors and return the canonical column runs in a
+// single CCL pass (lets callers populate PixelIdxList / PixelList / intensities
+// directly from runs without allocating an H*W label matrix).
+[[nodiscard]] Result<RegionPropsBwRunsResult> region_props_bw_runs_2d(
     MatRef<u8> bw, i32 conn = 8, RegionPropFlags prop_flags = RegionPropFlags::Basic,
     Allocator* alloc = nullptr);
 

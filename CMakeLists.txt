@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(keel_image VERSION 1.2.0 LANGUAGES CXX)
+project(keel_image VERSION 1.3.0 LANGUAGES CXX)
 
 option(KEEL_IMAGE_WITH_HIGHWAY "Enable Google Highway SIMD acceleration in keel_image" ON)
 option(KEEL_IMAGE_NO_EXCEPTIONS_RTTI "Compile keel_image without C++ exceptions and RTTI" OFF)

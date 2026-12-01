@@ -87,22 +87,13 @@ void dt_1d_parabolic(ArrayRef<f64> f, MutArrayRef<f64> d, MutArrayRef<i64> v,
     }
 }
 
-struct BwRun {
-    i32 c = 0;
-    i32 r0 = 0;
-    i32 r1 = 0;
-    i32 label = 0;
-};
+using BwRun = BwColumnRun;
+using ColumnRuns = BwColumnRunsResult;
 
-struct ColumnRuns {
-    i32 num_labels = 0;
-    Array<BwRun> runs;
-
-    explicit ColumnRuns(Allocator* a) noexcept : runs(a) {}
-};
-
-ColumnRuns extract_column_runs(MatRef<u8> bw, i32 conn, Allocator* a) {
-    ColumnRuns res(a);
+ColumnRuns extract_column_runs(MatRef<u8> bw, i32 conn, Allocator* scratch_alloc,
+                               Allocator* out_alloc = nullptr) {
+    ColumnRuns res(out_alloc ? out_alloc : scratch_alloc);
+    Allocator* a = scratch_alloc;
     const usize height = bw.rows();
     const usize width = bw.cols();
     if (height == 0 || width == 0) {
@@ -592,6 +583,18 @@ Result<i32> bwlabel_2d(MatRef<u8> bw, i32 conn, MutMatRef<i32> out_labels, Alloc
         fill(col_ptr + run.r0, col_ptr + run.r1 + 1, run.label);
     }
     return cr.num_labels;
+}
+
+Result<BwColumnRunsResult> bw_column_runs_2d(MatRef<u8> bw, i32 conn, Allocator* alloc) {
+    if (bw.empty()) {
+        return ErrorCode::InvalidArgument;
+    }
+    if (conn != 4 && conn != 8) {
+        conn = 8;
+    }
+    Allocator* out_alloc = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    return extract_column_runs(bw, conn, scratch.allocator(), out_alloc);
 }
 
 Result<i32> bwlabel_3d(VolRef<u8> vol, i32 conn, MutVolRef<i32> out_labels, Allocator* alloc) {
@@ -1324,37 +1327,20 @@ Result<Array<RegionProps2D>> region_props_2d(MatRef<i32> labels, i32 num_labels,
     return out_props;
 }
 
-Result<Array<RegionProps2D>> region_props_bw_2d(MatRef<u8> bw, i32 conn,
-                                                RegionPropFlags prop_flags, Allocator* alloc) {
-    if (bw.empty()) {
-        return ErrorCode::InvalidArgument;
-    }
-    const usize height = bw.rows();
-    const usize width = bw.cols();
-    if (conn != 4) {
-        conn = 8;
-    }
-    const bool need_moments = (prop_flags & RegionPropFlags::Ellipse) != RegionPropFlags::Basic;
-    const bool need_perim = (prop_flags & RegionPropFlags::Perimeter) != RegionPropFlags::Basic;
+namespace {
 
-    ArenaTemp scratch = keel::get_scratch(alloc);
-    Allocator* a = scratch.allocator();
-    if (need_perim) {
-        Array<i32> labels(a);
-        labels.resize(bw.size());
-        KEEL_TRY_ASSIGN(const i32 num_k,
-                        bwlabel_2d(bw, conn, MutMatRef<i32>(labels.as_mut_ref(), height, width), a));
-        return region_props_2d(MatRef<i32>(labels.as_ref(), height, width), num_k, prop_flags, alloc);
-    }
-
-    Allocator* out_alloc = alloc ? alloc : default_allocator();
-    const ColumnRuns cr = extract_column_runs(bw, conn, a);
+Result<Array<RegionProps2D>> compute_props_from_runs(
+    usize height, usize width, const ColumnRuns& cr, RegionPropFlags prop_flags,
+    Allocator* out_alloc, Allocator* a) {
     const usize k_cnt = as<usize>(cr.num_labels);
     Array<RegionProps2D> out_props(out_alloc);
     if (k_cnt == 0) {
         return out_props;
     }
     out_props.resize(k_cnt);
+
+    const bool need_moments = (prop_flags & RegionPropFlags::Ellipse) != RegionPropFlags::Basic;
+    const bool need_perim = (prop_flags & RegionPropFlags::Perimeter) != RegionPropFlags::Basic;
 
     Array<f64> sum_x(a);
     sum_x.assign(k_cnt, 0.0);
@@ -1368,6 +1354,13 @@ Result<Array<RegionProps2D>> region_props_bw_2d(MatRef<u8> bw, i32 conn,
         sum_yy.assign(k_cnt, 0.0);
         sum_xy.assign(k_cnt, 0.0);
     }
+    Array<i32> first_r(a);
+    Array<i32> first_c(a);
+    if (need_perim) {
+        first_r.assign(k_cnt, -1);
+        first_c.assign(k_cnt, -1);
+    }
+
     for (usize i = 0; i < k_cnt; ++i) {
         out_props[i].min_col = Limits<i32>::kMax;
         out_props[i].min_row = Limits<i32>::kMax;
@@ -1380,6 +1373,10 @@ Result<Array<RegionProps2D>> region_props_bw_2d(MatRef<u8> bw, i32 conn,
         RegionProps2D& p = out_props[idx];
         const i64 len_i = as<i64>(run.r1 - run.r0 + 1);
         p.area += len_i;
+        if (need_perim && first_r[idx] < 0) {
+            first_r[idx] = run.r0;
+            first_c[idx] = run.c;
+        }
         if (run.c < p.min_col) {
             p.min_col = run.c;
         }
@@ -1404,13 +1401,64 @@ Result<Array<RegionProps2D>> region_props_bw_2d(MatRef<u8> bw, i32 conn,
         }
     }
 
+    Array<i32> labels(a);
+    if (need_perim) {
+        labels.assign(height * width, i32{0});
+        i32* lptr = labels.data();
+        for (const BwRun& run : cr.runs) {
+            i32* col_ptr = lptr + as<usize>(run.c) * height;
+            fill(col_ptr + run.r0, col_ptr + run.r1 + 1, run.label);
+        }
+    }
+
     for (usize idx = 0; idx < k_cnt; ++idx) {
-        finalize_region_props_row(out_props[idx], sum_x[idx], sum_y[idx], need_moments,
+        RegionProps2D& p = out_props[idx];
+        finalize_region_props_row(p, sum_x[idx], sum_y[idx], need_moments,
                                   need_moments ? sum_xx[idx] : 0.0,
                                   need_moments ? sum_yy[idx] : 0.0,
                                   need_moments ? sum_xy[idx] : 0.0);
+        if (need_perim && p.area > 0 && first_r[idx] >= 0) {
+            KEEL_TRY_ASSIGN(
+                p.perimeter,
+                region_perimeter_2d(MatRef<i32>(labels.as_ref(), height, width),
+                                    as<i32>(idx + 1), first_r[idx], first_c[idx], a));
+        }
     }
     return out_props;
+}
+
+} // namespace
+
+Result<Array<RegionProps2D>> region_props_bw_2d(MatRef<u8> bw, i32 conn,
+                                                RegionPropFlags prop_flags, Allocator* alloc) {
+    if (bw.empty()) {
+        return ErrorCode::InvalidArgument;
+    }
+    if (conn != 4) {
+        conn = 8;
+    }
+    Allocator* out_alloc = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
+    const ColumnRuns cr = extract_column_runs(bw, conn, a);
+    return compute_props_from_runs(bw.rows(), bw.cols(), cr, prop_flags, out_alloc, a);
+}
+
+Result<RegionPropsBwRunsResult> region_props_bw_runs_2d(
+    MatRef<u8> bw, i32 conn, RegionPropFlags prop_flags, Allocator* alloc) {
+    if (bw.empty()) {
+        return ErrorCode::InvalidArgument;
+    }
+    if (conn != 4) {
+        conn = 8;
+    }
+    Allocator* out_alloc = alloc ? alloc : default_allocator();
+    ArenaTemp scratch = keel::get_scratch(alloc);
+    Allocator* a = scratch.allocator();
+    ColumnRuns cr = extract_column_runs(bw, conn, a, out_alloc);
+    KEEL_TRY_ASSIGN(Array<RegionProps2D> props,
+                    compute_props_from_runs(bw.rows(), bw.cols(), cr, prop_flags, out_alloc, a));
+    return RegionPropsBwRunsResult{keel::move(props), keel::move(cr.runs)};
 }
 
 Error region_component_attrs(ArrayRef<i32> pixel_rows, ArrayRef<i32> pixel_cols,

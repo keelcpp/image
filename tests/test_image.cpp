@@ -1497,9 +1497,29 @@ void test_simd_and_fast_paths() {
                                    im::RegionPropFlags::Basic | im::RegionPropFlags::Ellipse |
                                        im::RegionPropFlags::Perimeter)
                 .value();
+        const auto runs_res = im::bw_column_runs_2d(mref(bw, kH, kW), 8).value();
+        const auto props_runs_res =
+            im::region_props_bw_runs_2d(mref(bw, kH, kW), 8,
+                                        im::RegionPropFlags::Basic | im::RegionPropFlags::Ellipse |
+                                            im::RegionPropFlags::Perimeter)
+                .value();
+        CHECK(runs_res.num_labels == k_cnt);
+        CHECK(props_runs_res.props.size() == props_lbl.size());
+        CHECK(props_runs_res.runs.size() == runs_res.runs.size());
+        Array<i64> run_areas(as<usize>(k_cnt), i64{0});
+        for (const auto& r : props_runs_res.runs) {
+            CHECK(r.label >= 1 && r.label <= k_cnt);
+            run_areas[as<usize>(r.label - 1)] += as<i64>(r.r1 - r.r0 + 1);
+            for (i32 rr = r.r0; rr <= r.r1; ++rr) {
+                CHECK(labels[as<usize>(r.c) * kH + as<usize>(rr)] == r.label);
+            }
+        }
         CHECK(props_bw_ell.size() == props_lbl.size());
         CHECK(props_bw_all.size() == props_lbl.size());
         for (usize k = 0; k < props_lbl.size(); ++k) {
+            CHECK(run_areas[k] == props_lbl[k].area);
+            CHECK(props_runs_res.props[k].area == props_lbl[k].area);
+            CHECK_NEAR(props_runs_res.props[k].perimeter, props_lbl[k].perimeter, 1e-12);
             CHECK(props_bw_ell[k].area == props_lbl[k].area);
             CHECK_NEAR(props_bw_ell[k].centroid_x, props_lbl[k].centroid_x, 1e-12);
             CHECK_NEAR(props_bw_ell[k].centroid_y, props_lbl[k].centroid_y, 1e-12);
