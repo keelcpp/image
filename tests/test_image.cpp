@@ -1,4 +1,4 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "keel/format.h"
 #include "keel/math.h"
@@ -7,8 +7,8 @@
 namespace {
 
 using namespace keel;
-namespace img = keel::image;
-namespace im = keel::image;
+namespace img = stem::image;
+namespace im = stem::image;
 
 i32 g_failures = 0;
 
@@ -2060,7 +2060,7 @@ int main(i32 argc, char** argv) {
     test_simd_and_fast_paths();
 
     if (g_failures == 0) {
-        keel::println("ALL keel::image TESTS PASSED");
+        keel::println("ALL stem::image TESTS PASSED");
         return 0;
     }
     keel::eprintln("TOTAL FAILURES: %d", g_failures);

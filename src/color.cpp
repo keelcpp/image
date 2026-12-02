@@ -1,4 +1,4 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "image_kernels.h"
 #include "keel/algo.h"
@@ -8,7 +8,9 @@
 #include "keel/math.h"
 #include "keel/static_array.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -1237,4 +1239,4 @@ Error planar_to_interleaved(VolRef<f32> in_planar, usize row_stride_bytes,
                                            out_interleaved, normalized_integers);
 }
 
-} // namespace keel::image
+} // namespace stem::image

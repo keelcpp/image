@@ -1,9 +1,11 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "keel/arena.h"
 #include "keel/math.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -922,4 +924,4 @@ f64 shannon_entropy(ArrayRef<f64> hist_counts) noexcept {
     return h;
 }
 
-} // namespace keel::image
+} // namespace stem::image

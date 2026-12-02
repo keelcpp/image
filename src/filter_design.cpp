@@ -1,10 +1,12 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "keel/arena.h"
 #include "keel/array.h"
 #include "keel/math.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -201,4 +203,4 @@ Error fspecial3_gradient(bool sobel, Axis3D axis, MutVolRef<f64> out_3x3x3) noex
     return Error::ok();
 }
 
-} // namespace keel::image
+} // namespace stem::image

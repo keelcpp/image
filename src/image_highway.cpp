@@ -8,7 +8,7 @@
 #include <hwy/highway.h>
 
 HWY_BEFORE_NAMESPACE();
-namespace keel::image::detail {
+namespace stem::image::detail {
 namespace HWY_NAMESPACE {
 
 namespace hn = hwy::HWY_NAMESPACE;
@@ -433,12 +433,12 @@ void BwperimInterior(const u8* bw, u8* out, usize height, usize width, i32 conn)
 }
 
 } // namespace HWY_NAMESPACE
-} // namespace keel::image::detail
+} // namespace stem::image::detail
 HWY_AFTER_NAMESPACE();
 
 #if HWY_ONCE
 
-namespace keel::image::detail {
+namespace stem::image::detail {
 
 HWY_EXPORT(RgbToGrayU8);
 HWY_EXPORT(RgbToGrayU16);
@@ -515,6 +515,6 @@ void bwperim_interior(const u8* bw, u8* out, usize height, usize width, i32 conn
     HWY_DYNAMIC_DISPATCH(BwperimInterior)(bw, out, height, width, conn);
 }
 
-} // namespace keel::image::detail
+} // namespace stem::image::detail
 
 #endif // HWY_ONCE

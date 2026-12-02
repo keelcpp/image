@@ -1,11 +1,13 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "keel/algo.h"
 #include "keel/arena.h"
 #include "keel/fft.h"
 #include "keel/math.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -1050,4 +1052,4 @@ Result<f64> deconvreg_2d(MatRef<f64> img, MatRef<f64> psf, f64 noise_power, f64 
     return lagra;
 }
 
-} // namespace keel::image
+} // namespace stem::image

@@ -3,7 +3,7 @@
 #include "keel/algo.h"
 #include "keel/math.h"
 
-namespace keel::image::detail {
+namespace stem::image::detail {
 
 void rgb_to_gray_u8(const u8* r, const u8* g, const u8* b, u8* out, usize n) noexcept {
     for (usize i = 0; i < n; ++i) {
@@ -177,4 +177,4 @@ void bwperim_interior(const u8* bw, u8* out, usize height, usize width, i32 conn
     }
 }
 
-} // namespace keel::image::detail
+} // namespace stem::image::detail

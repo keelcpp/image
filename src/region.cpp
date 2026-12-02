@@ -1,4 +1,4 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "image_kernels.h"
 #include "keel/algo.h"
@@ -6,7 +6,9 @@
 #include "keel/math.h"
 #include "keel/memory.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -1662,4 +1664,4 @@ Result<ChainCodeResult> freeman_chain_code(ArrayRef<f64> rows, ArrayRef<f64> col
     return out;
 }
 
-} // namespace keel::image
+} // namespace stem::image

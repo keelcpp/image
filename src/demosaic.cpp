@@ -1,8 +1,10 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "keel/math.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -142,4 +144,4 @@ Error demosaic_mhc(MatRef<f64> mosaic, BayerPattern pattern, f64 max_val, MutMat
     return Error::ok();
 }
 
-} // namespace keel::image
+} // namespace stem::image

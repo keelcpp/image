@@ -1,10 +1,12 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "keel/arena.h"
 #include "keel/array.h"
 #include "keel/math.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 Error histogram(ArrayRef<f64> img, f64 min_val, f64 max_val, MutArrayRef<f64> counts) noexcept {
     const usize nbins = counts.size();
@@ -95,4 +97,4 @@ Result<OtsuResult> otsu_threshold(ArrayRef<f64> hist_counts, Allocator* alloc) {
     return res;
 }
 
-} // namespace keel::image
+} // namespace stem::image

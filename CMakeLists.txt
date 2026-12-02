@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.21)
-project(keel_image VERSION 1.3.0 LANGUAGES CXX)
+project(stem_image VERSION 1.3.0 LANGUAGES CXX)
 
-option(KEEL_IMAGE_WITH_HIGHWAY "Enable Google Highway SIMD acceleration in keel_image" ON)
-option(KEEL_IMAGE_NO_EXCEPTIONS_RTTI "Compile keel_image without C++ exceptions and RTTI" OFF)
-option(KEEL_IMAGE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors in keel_image" ${PROJECT_IS_TOP_LEVEL})
-option(KEEL_IMAGE_BUILD_TESTS "Build keel_image unit tests and header purity checks" ${PROJECT_IS_TOP_LEVEL})
+option(STEM_IMAGE_WITH_HIGHWAY "Enable Google Highway SIMD acceleration in stem_image" ON)
+option(STEM_IMAGE_NO_EXCEPTIONS_RTTI "Compile stem_image without C++ exceptions and RTTI" OFF)
+option(STEM_IMAGE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors in stem_image" ${PROJECT_IS_TOP_LEVEL})
+option(STEM_IMAGE_BUILD_TESTS "Build stem_image unit tests and header purity checks" ${PROJECT_IS_TOP_LEVEL})
 
 if(NOT TARGET keel::keel)
     find_package(keel QUIET CONFIG)
@@ -13,16 +13,30 @@ if(NOT TARGET keel::keel)
     include(FetchContent)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../keel/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_KEEL)
         set(FETCHCONTENT_SOURCE_DIR_KEEL "${CMAKE_CURRENT_SOURCE_DIR}/../keel" CACHE PATH "Local keel checkout")
+    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../keelcpp/keel/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_KEEL)
+        set(FETCHCONTENT_SOURCE_DIR_KEEL "${CMAKE_CURRENT_SOURCE_DIR}/../../keelcpp/keel" CACHE PATH "Local keel checkout")
     endif()
-    if(KEEL_IMAGE_NO_EXCEPTIONS_RTTI)
+    if(STEM_IMAGE_NO_EXCEPTIONS_RTTI)
         set(KEEL_NO_EXCEPTIONS_RTTI ON CACHE BOOL "" FORCE)
     endif()
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        befcdeb5e42861791535c3a22948cf14f3b50241
+        GIT_TAG        4d7151744f7963edfaf5bb50a701efac344f769e
     )
     FetchContent_MakeAvailable(keel)
+endif()
+
+if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_HIGHWAY)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../fft/build/_deps/highway-src/CMakeLists.txt")
+        set(FETCHCONTENT_SOURCE_DIR_HIGHWAY "${CMAKE_CURRENT_SOURCE_DIR}/../fft/build/_deps/highway-src" CACHE PATH "Local Highway checkout")
+    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../keelcpp/fft/build/_deps/highway-src/CMakeLists.txt")
+        set(FETCHCONTENT_SOURCE_DIR_HIGHWAY "${CMAKE_CURRENT_SOURCE_DIR}/../../keelcpp/fft/build/_deps/highway-src" CACHE PATH "Local Highway checkout")
+    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../keelcpp/compress/build/_deps/highway-src/CMakeLists.txt")
+        set(FETCHCONTENT_SOURCE_DIR_HIGHWAY "${CMAKE_CURRENT_SOURCE_DIR}/../../keelcpp/compress/build/_deps/highway-src" CACHE PATH "Local Highway checkout")
+    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../keelcpp/linalg/build/_deps/highway-src/CMakeLists.txt")
+        set(FETCHCONTENT_SOURCE_DIR_HIGHWAY "${CMAKE_CURRENT_SOURCE_DIR}/../../keelcpp/linalg/build/_deps/highway-src" CACHE PATH "Local Highway checkout")
+    endif()
 endif()
 
 if(NOT TARGET keel::fft)
@@ -32,20 +46,22 @@ if(NOT TARGET keel::fft)
     include(FetchContent)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../fft/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_KEEL_FFT)
         set(FETCHCONTENT_SOURCE_DIR_KEEL_FFT "${CMAKE_CURRENT_SOURCE_DIR}/../fft" CACHE PATH "Local keel_fft checkout")
+    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../keelcpp/fft/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_KEEL_FFT)
+        set(FETCHCONTENT_SOURCE_DIR_KEEL_FFT "${CMAKE_CURRENT_SOURCE_DIR}/../../keelcpp/fft" CACHE PATH "Local keel_fft checkout")
     endif()
     set(KEEL_FFT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    if(KEEL_IMAGE_NO_EXCEPTIONS_RTTI)
+    if(STEM_IMAGE_NO_EXCEPTIONS_RTTI)
         set(KEEL_FFT_NO_EXCEPTIONS_RTTI ON CACHE BOOL "" FORCE)
     endif()
     FetchContent_Declare(
         keel_fft
         GIT_REPOSITORY https://github.com/keelcpp/fft.git
-        GIT_TAG        2ffc245dfc7a236ff79c1801c800ca8f881772f1
+        GIT_TAG        7aca1a7fea7475ba3602c62f9b819794be8586c2
     )
     FetchContent_MakeAvailable(keel_fft)
 endif()
 
-if(KEEL_IMAGE_WITH_HIGHWAY)
+if(STEM_IMAGE_WITH_HIGHWAY)
     if(NOT TARGET hwy)
         find_package(hwy QUIET CONFIG)
         if(TARGET hwy::hwy AND NOT TARGET hwy)
@@ -58,7 +74,7 @@ if(KEEL_IMAGE_WITH_HIGHWAY)
         set(HWY_ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
         set(HWY_ENABLE_INSTALL ON CACHE BOOL "" FORCE)
         set(HWY_ENABLE_CONTRIB OFF CACHE BOOL "" FORCE)
-        set(_keel_image_saved_warn_deprecated "${CMAKE_WARN_DEPRECATED}")
+        set(_stem_image_saved_warn_deprecated "${CMAKE_WARN_DEPRECATED}")
         set(CMAKE_WARN_DEPRECATED OFF CACHE BOOL "" FORCE)
         FetchContent_Declare(
             highway
@@ -67,13 +83,13 @@ if(KEEL_IMAGE_WITH_HIGHWAY)
             GIT_SHALLOW    TRUE
         )
         FetchContent_MakeAvailable(highway)
-        if(DEFINED _keel_image_saved_warn_deprecated AND NOT "${_keel_image_saved_warn_deprecated}" STREQUAL "")
-            set(CMAKE_WARN_DEPRECATED "${_keel_image_saved_warn_deprecated}" CACHE BOOL "" FORCE)
+        if(DEFINED _stem_image_saved_warn_deprecated AND NOT "${_stem_image_saved_warn_deprecated}" STREQUAL "")
+            set(CMAKE_WARN_DEPRECATED "${_stem_image_saved_warn_deprecated}" CACHE BOOL "" FORCE)
         endif()
     endif()
 endif()
 
-set(KEEL_IMAGE_SOURCES
+set(STEM_IMAGE_SOURCES
     src/color.cpp
     src/quality.cpp
     src/threshold.cpp
@@ -95,37 +111,37 @@ set(KEEL_IMAGE_SOURCES
     src/features.cpp
     src/segment.cpp
 )
-if(KEEL_IMAGE_WITH_HIGHWAY)
-    list(APPEND KEEL_IMAGE_SOURCES src/image_highway.cpp)
+if(STEM_IMAGE_WITH_HIGHWAY)
+    list(APPEND STEM_IMAGE_SOURCES src/image_highway.cpp)
 else()
-    list(APPEND KEEL_IMAGE_SOURCES src/image_portable.cpp)
+    list(APPEND STEM_IMAGE_SOURCES src/image_portable.cpp)
 endif()
 
-add_library(keel_image STATIC ${KEEL_IMAGE_SOURCES})
-add_library(keel::image ALIAS keel_image)
+add_library(stem_image STATIC ${STEM_IMAGE_SOURCES})
+add_library(stem::image ALIAS stem_image)
 
-target_link_libraries(keel_image
+target_link_libraries(stem_image
     PUBLIC keel::keel
     PRIVATE keel::fft
 )
-if(KEEL_IMAGE_WITH_HIGHWAY)
-    target_link_libraries(keel_image PRIVATE hwy)
-    target_compile_definitions(keel_image PRIVATE KEEL_IMAGE_WITH_HIGHWAY=1)
-    get_target_property(_keel_image_hwy_inc hwy INTERFACE_INCLUDE_DIRECTORIES)
-    if(_keel_image_hwy_inc)
-        target_include_directories(keel_image SYSTEM PRIVATE ${_keel_image_hwy_inc})
+if(STEM_IMAGE_WITH_HIGHWAY)
+    target_link_libraries(stem_image PRIVATE hwy)
+    target_compile_definitions(stem_image PRIVATE STEM_IMAGE_WITH_HIGHWAY=1)
+    get_target_property(_stem_image_hwy_inc hwy INTERFACE_INCLUDE_DIRECTORIES)
+    if(_stem_image_hwy_inc)
+        target_include_directories(stem_image SYSTEM PRIVATE ${_stem_image_hwy_inc})
     endif()
 endif()
 
-target_compile_features(keel_image PUBLIC cxx_std_20)
-set_target_properties(keel_image PROPERTIES
+target_compile_features(stem_image PUBLIC cxx_std_20)
+set_target_properties(stem_image PROPERTIES
     CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
     POSITION_INDEPENDENT_CODE ON
 )
 
-target_include_directories(keel_image
+target_include_directories(stem_image
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>
@@ -134,24 +150,24 @@ target_include_directories(keel_image
 )
 
 if(MSVC)
-    target_compile_options(keel_image PRIVATE /bigobj)
-    if(KEEL_IMAGE_NO_EXCEPTIONS_RTTI)
+    target_compile_options(stem_image PRIVATE /bigobj)
+    if(STEM_IMAGE_NO_EXCEPTIONS_RTTI)
         string(REGEX REPLACE "/EH[a-z]+" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
         string(REGEX REPLACE "/GR" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
-        target_compile_options(keel_image PUBLIC /EHs-c- /GR-)
-        target_compile_definitions(keel_image PUBLIC _HAS_EXCEPTIONS=0)
+        target_compile_options(stem_image PUBLIC /EHs-c- /GR-)
+        target_compile_definitions(stem_image PUBLIC _HAS_EXCEPTIONS=0)
     endif()
 else()
-    if(KEEL_IMAGE_NO_EXCEPTIONS_RTTI)
-        target_compile_options(keel_image PUBLIC -fno-exceptions -fno-rtti)
+    if(STEM_IMAGE_NO_EXCEPTIONS_RTTI)
+        target_compile_options(stem_image PUBLIC -fno-exceptions -fno-rtti)
     endif()
 endif()
 
-if(KEEL_IMAGE_BUILD_TESTS)
+if(STEM_IMAGE_BUILD_TESTS)
     enable_testing()
 endif()
 
-keel_enforce_guidelines(keel_image
+keel_enforce_guidelines(stem_image
     SCOPE ALL
     BAN_STL ON
     BAN_RAW_INTS ALL
@@ -160,44 +176,44 @@ keel_enforce_guidelines(keel_image
     ALLOW_STDEXCEPT OFF
     HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
     SCAN_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    ALLOWED_ANGLE_PREFIXES "hwy/"
-    STANDALONE_HEADERS ${KEEL_IMAGE_BUILD_TESTS}
+    ALLOWED_ANGLE_PREFIXES "keel/" "stem/" "hwy/"
+    STANDALONE_HEADERS ${STEM_IMAGE_BUILD_TESTS}
     TEST_NAME test_guidelines_headers
     WARNINGS ON
-    WARNINGS_AS_ERRORS ${KEEL_IMAGE_WARNINGS_AS_ERRORS}
+    WARNINGS_AS_ERRORS ${STEM_IMAGE_WARNINGS_AS_ERRORS}
 )
 
 include(CMakePackageConfigHelpers)
-install(TARGETS keel_image EXPORT keel_imageTargets
+install(TARGETS stem_image EXPORT stem_imageTargets
     ARCHIVE DESTINATION lib
     LIBRARY DESTINATION lib
     RUNTIME DESTINATION bin
 )
-install(DIRECTORY include/keel DESTINATION include)
-install(EXPORT keel_imageTargets
-    FILE keel_imageTargets.cmake
-    NAMESPACE keel::
-    DESTINATION lib/cmake/keel_image
+install(DIRECTORY include/stem DESTINATION include)
+install(EXPORT stem_imageTargets
+    FILE stem_imageTargets.cmake
+    NAMESPACE stem::
+    DESTINATION lib/cmake/stem_image
 )
 configure_package_config_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/keel_imageConfig.cmake.in"
-    "${CMAKE_CURRENT_BINARY_DIR}/keel_imageConfig.cmake"
-    INSTALL_DESTINATION lib/cmake/keel_image
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/stem_imageConfig.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/stem_imageConfig.cmake"
+    INSTALL_DESTINATION lib/cmake/stem_image
 )
 write_basic_package_version_file(
-    "${CMAKE_CURRENT_BINARY_DIR}/keel_imageConfigVersion.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/stem_imageConfigVersion.cmake"
     VERSION ${PROJECT_VERSION}
     COMPATIBILITY SameMajorVersion
 )
 install(FILES
-    "${CMAKE_CURRENT_BINARY_DIR}/keel_imageConfig.cmake"
-    "${CMAKE_CURRENT_BINARY_DIR}/keel_imageConfigVersion.cmake"
-    DESTINATION lib/cmake/keel_image
+    "${CMAKE_CURRENT_BINARY_DIR}/stem_imageConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/stem_imageConfigVersion.cmake"
+    DESTINATION lib/cmake/stem_image
 )
 
-if(KEEL_IMAGE_BUILD_TESTS)
+if(STEM_IMAGE_BUILD_TESTS)
     add_executable(test_image tests/test_image.cpp)
-    target_link_libraries(test_image PRIVATE keel::image)
+    target_link_libraries(test_image PRIVATE stem::image)
     keel_enforce_guidelines(test_image
         SCOPE ALL
         BAN_STL ON
@@ -205,8 +221,9 @@ if(KEEL_IMAGE_BUILD_TESTS)
         BAN_RAW_FLOATS ALL
         BAN_ARITHMETIC_STATIC_CAST ALL
         ALLOW_STDEXCEPT OFF
+        ALLOWED_ANGLE_PREFIXES "keel/" "stem/" "hwy/"
         WARNINGS ON
-        WARNINGS_AS_ERRORS ${KEEL_IMAGE_WARNINGS_AS_ERRORS}
+        WARNINGS_AS_ERRORS ${STEM_IMAGE_WARNINGS_AS_ERRORS}
     )
     add_test(NAME test_image COMMAND test_image)
 

@@ -1,7 +1,7 @@
-// keelcpp/image/src/morph.cpp
+// stemcpp/image/src/morph.cpp
 // Pure zero-STL 2D/3D morphological operations.
 
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "bwmorph_luts.h"
 #include "image_kernels.h"
@@ -13,7 +13,9 @@
 #include "keel/memory.h"
 #include "keel/static_array.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -1890,4 +1892,4 @@ Result<Array<BoundaryPoint>> bwtraceboundary_2d(MatRef<u8> bw, i64 start_row, i6
     return out_points;
 }
 
-} // namespace keel::image
+} // namespace stem::image

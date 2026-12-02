@@ -1,0 +1,16 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(keel)
+find_dependency(keel_fft)
+if(@STEM_IMAGE_WITH_HIGHWAY@)
+    find_dependency(hwy)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/stem_imageTargets.cmake")
+
+if(TARGET stem::stem_image AND NOT TARGET stem::image)
+    add_library(stem::image ALIAS stem::stem_image)
+endif()
+
+check_required_components(stem_image)

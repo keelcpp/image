@@ -1,10 +1,12 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "keel/arena.h"
 #include "keel/fft.h"
 #include "keel/math.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -479,4 +481,4 @@ Error fwind2(MatRef<c64> hd, MatRef<c64> win, MutMatRef<c64> out, Allocator* all
     return Error::ok();
 }
 
-} // namespace keel::image
+} // namespace stem::image

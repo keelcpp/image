@@ -1,10 +1,12 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "keel/algo.h"
 #include "keel/arena.h"
 #include "keel/math.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -439,4 +441,4 @@ Error colordiff_lab_planar(ArrayRef<f64> l1, ArrayRef<f64> a1, ArrayRef<f64> b1,
     return Error::ok();
 }
 
-} // namespace keel::image
+} // namespace stem::image

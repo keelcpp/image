@@ -1,10 +1,12 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "keel/arena.h"
 #include "keel/array.h"
 #include "keel/math.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -293,4 +295,4 @@ Error fibermetric_3d(VolRef<f64> vol, ArrayRef<f64> thickness, f64 sensitivity, 
     return Error::ok();
 }
 
-} // namespace keel::image
+} // namespace stem::image

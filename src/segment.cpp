@@ -1,11 +1,13 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "keel/algo.h"
 #include "keel/arena.h"
 #include "keel/math.h"
 #include "keel/static_array.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -940,4 +942,4 @@ Result<i32> watershed_2d(MatRef<f64> img, i32 conn, MutMatRef<i32> out_labels, A
     return num_basins;
 }
 
-} // namespace keel::image
+} // namespace stem::image

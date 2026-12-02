@@ -1,4 +1,4 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "image_kernels.h"
 #include "keel/algo.h"
@@ -6,7 +6,9 @@
 #include "keel/math.h"
 #include "keel/static_array.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -1445,4 +1447,4 @@ Result<Array<CircleDetection>> imfindcircles_2d(MatRef<f64> gray, f64 rmin, f64 
     return out_circles;
 }
 
-} // namespace keel::image
+} // namespace stem::image

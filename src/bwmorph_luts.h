@@ -3,7 +3,7 @@
 #include "keel/core.h"
 #include "keel/static_array.h"
 
-namespace keel::image::detail {
+namespace stem::image::detail {
 
 // bwmorph 3x3-neighbourhood lookup tables — reference data.
 // Each table has 512 entries indexed by a 9-bit 3x3 neighbourhood
@@ -573,4 +573,4 @@ inline constexpr keel::StaticArray<keel::u8, 512> lutskel8 = {{
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,0,1,1,1,1,1,1,1,1,1,1,1
 }};
 
-} // namespace keel::image::detail
+} // namespace stem::image::detail

@@ -1,10 +1,12 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "keel/arena.h"
 #include "keel/array.h"
 #include "keel/math.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 Error graycomatrix(MatRef<f64> img, i32 num_levels, i32 off_r, i32 off_c, f64 g_low, f64 g_high,
                    bool symmetric, MutMatRef<f64> out_glcm, Allocator* alloc) {
@@ -133,4 +135,4 @@ Result<GlcmProps> graycoprops(MatRef<f64> glcm) noexcept {
     return out;
 }
 
-} // namespace keel::image
+} // namespace stem::image

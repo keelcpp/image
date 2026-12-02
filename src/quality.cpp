@@ -1,10 +1,12 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "keel/arena.h"
 #include "keel/array.h"
 #include "keel/math.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 Result<f64> mse(ArrayRef<f64> a, ArrayRef<f64> b) noexcept {
     if (a.empty() || a.size() != b.size()) {
@@ -210,4 +212,4 @@ Result<f64> ssim(MatRef<f64> a, MatRef<f64> b, f64 dynamic_range, Allocator* all
     return (cnt > 0) ? (sum / as<f64>(cnt)) : 1.0;
 }
 
-} // namespace keel::image
+} // namespace stem::image

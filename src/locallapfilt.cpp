@@ -1,10 +1,12 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "keel/arena.h"
 #include "keel/array.h"
 #include "keel/math.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -342,4 +344,4 @@ Error local_laplacian_rgb(MatRef<f32> in_r_mat, MatRef<f32> in_g_mat, MatRef<f32
                                 scratch.allocator());
 }
 
-} // namespace keel::image
+} // namespace stem::image

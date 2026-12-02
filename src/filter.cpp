@@ -1,7 +1,7 @@
-// keelcpp/image/src/filter.cpp
+// stemcpp/image/src/filter.cpp
 // Pure zero-STL 2D/3D spatial, statistical, frequency, and denoising filters.
 
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "image_kernels.h"
 #include "keel/algo.h"
@@ -10,7 +10,9 @@
 #include "keel/fft.h"
 #include "keel/math.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -2214,4 +2216,4 @@ Result<f64> imnlmfilt_2d(MatRef<f64> img, f64 dos, i32 swsize, i32 cwsize, MutMa
     return h_val;
 }
 
-} // namespace keel::image
+} // namespace stem::image

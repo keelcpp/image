@@ -1,9 +1,11 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "keel/arena.h"
 #include "keel/math.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -649,4 +651,4 @@ Error dehaze(VolRef<f64> in_planar, const DehazeOptions& opts, MutVolRef<f64> ou
     return Error::ok();
 }
 
-} // namespace keel::image
+} // namespace stem::image

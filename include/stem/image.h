@@ -9,7 +9,37 @@
 #include "keel/ref.h"
 #include "keel/result.h"
 
-namespace keel::image {
+namespace stem::image {
+
+using keel::Allocator;
+using keel::Array;
+using keel::ArrayRef;
+using keel::as;
+using keel::ByteRef;
+using keel::c64;
+using keel::Error;
+using keel::ErrorCode;
+using keel::f32;
+using keel::f64;
+using keel::i8;
+using keel::i16;
+using keel::i32;
+using keel::i64;
+using keel::isize;
+using keel::IsSame;
+using keel::Limits;
+using keel::MatRef;
+using keel::MutArrayRef;
+using keel::MutByteRef;
+using keel::MutMatRef;
+using keel::MutVolRef;
+using keel::Result;
+using keel::u8;
+using keel::u16;
+using keel::u32;
+using keel::u64;
+using keel::usize;
+using keel::VolRef;
 
 struct Color3 {
     f64 c0 = 0.0;
@@ -27,7 +57,7 @@ struct OtsuResult {
 // Raster Bridge: Interleaved RowMajor (keel::imagefile) <-> Planar ColMajor
 // ============================================================================
 // Underlying values match `keel::imagefile::SampleType` 1-for-1 without requiring
-// downstream consumers of `keel::image` to link image codecs unless needed.
+// downstream consumers of `stem::image` to link image codecs unless needed.
 enum class PixelSampleType : u8 {
     U8 = 0,
     U16 = 1,
@@ -1518,4 +1548,4 @@ enum class GeodesicMetric : u8 {
 [[nodiscard]] Result<i32> watershed_2d(MatRef<f64> img, i32 conn, MutMatRef<i32> out_labels,
                                        Allocator* alloc = nullptr);
 
-} // namespace keel::image
+} // namespace stem::image

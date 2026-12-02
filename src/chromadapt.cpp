@@ -1,8 +1,10 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "keel/math.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -266,4 +268,4 @@ Error chromadapt_planar(ArrayRef<f64> in_r, ArrayRef<f64> in_g, ArrayRef<f64> in
     return Error::ok();
 }
 
-} // namespace keel::image
+} // namespace stem::image

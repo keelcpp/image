@@ -2,7 +2,18 @@
 
 #include "keel/core.h"
 
-namespace keel::image::detail {
+namespace stem::image::detail {
+
+using keel::as;
+using keel::f32;
+using keel::f64;
+using keel::i16;
+using keel::i32;
+using keel::u8;
+using keel::u16;
+using keel::u32;
+using keel::u64;
+using keel::usize;
 
 inline constexpr f64 kLumaR = 0.298936021293775;
 inline constexpr f64 kLumaG = 0.587043074451121;
@@ -31,4 +42,4 @@ void or_inplace_u64(u64* dst, const u64* src, usize n_words) noexcept;
 
 void bwperim_interior(const u8* bw, u8* out, usize height, usize width, i32 conn) noexcept;
 
-} // namespace keel::image::detail
+} // namespace stem::image::detail

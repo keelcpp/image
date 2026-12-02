@@ -1,9 +1,11 @@
-#include "keel/image.h"
+#include "stem/image.h"
 
 #include "keel/arena.h"
 #include "keel/math.h"
 
-namespace keel::image {
+using namespace keel;
+
+namespace stem::image {
 
 namespace {
 
@@ -657,4 +659,4 @@ Error pyramid_expand_2d(VolRef<f64> in, MutVolRef<f64> out, Allocator* alloc) {
     return Error::ok();
 }
 
-} // namespace keel::image
+} // namespace stem::image
