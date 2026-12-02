@@ -47,7 +47,7 @@ void minksum_periodic(GridPtSet& pts, i32 vr, i32 vc, i32 rp, Allocator* alloc) 
 }
 
 Result<StrelMask> strel_disk_euclidean(f64 r, Allocator* alloc) {
-    const i32 rad = as<i32>(ceil(r));
+    const i32 rad = as<i32>(keel::ceil(r));
     const i32 n = 2 * rad + 1;
     const usize nu = as<usize>(n);
     StrelMask out;
@@ -765,7 +765,7 @@ Result<StrelMask> strel_disk(f64 radius, i32 n_periodic, Allocator* alloc) {
     if (radius < 1.0) {
         radius = 1.0;
     }
-    const i32 r = as<i32>(round(radius));
+    const i32 r = as<i32>(keel::round(radius));
     if (r < 3 || (n_periodic != 4 && n_periodic != 6 && n_periodic != 8)) {
         return strel_disk_euclidean(radius, alloc);
     }
@@ -789,7 +789,7 @@ Result<StrelMask> strel_disk(f64 radius, i32 n_periodic, Allocator* alloc) {
     }
 
     const f64 theta = kPi / (2.0 * as<f64>(n_periodic));
-    const f64 k = 2.0 * as<f64>(r) / (1.0 / tan(theta) + 1.0 / sin(theta));
+    const f64 k = 2.0 * as<f64>(r) / (1.0 / keel::tan(theta) + 1.0 / keel::sin(theta));
 
     ArenaTemp scratch = get_scratch(alloc);
     GridPtSet pts(scratch.allocator());
@@ -797,8 +797,8 @@ Result<StrelMask> strel_disk(f64 radius, i32 n_periodic, Allocator* alloc) {
     for (i32 q = 0; q < nb; ++q) {
         const i32 vr = basis[q].dr;
         const i32 vc = basis[q].dc;
-        const f64 norm = hypot(as<f64>(vr), as<f64>(vc));
-        const i32 rp = as<i32>(floor(k / norm));
+        const f64 norm = keel::hypot(as<f64>(vr), as<f64>(vc));
+        const i32 rp = as<i32>(keel::floor(k / norm));
         minksum_periodic(pts, vr, vc, rp, scratch.allocator());
     }
 
@@ -842,10 +842,10 @@ Result<StrelMask> strel_line(f64 length, f64 theta_deg, Allocator* alloc) {
         length = 1.0;
     }
     const f64 th = theta_deg * kPi / 180.0;
-    const f64 cx = (length - 1.0) * 0.5 * cos(th);
-    const f64 cy = (length - 1.0) * 0.5 * sin(th);
-    const i32 w = max(1, as<i32>(ceil(2.0 * abs(cx) + 1.0)));
-    const i32 h = max(1, as<i32>(ceil(2.0 * abs(cy) + 1.0)));
+    const f64 cx = (length - 1.0) * 0.5 * keel::cos(th);
+    const f64 cy = (length - 1.0) * 0.5 * keel::sin(th);
+    const i32 w = max(1, as<i32>(keel::ceil(2.0 * keel::abs(cx) + 1.0)));
+    const i32 h = max(1, as<i32>(keel::ceil(2.0 * keel::abs(cy) + 1.0)));
     const usize hu = as<usize>(h);
     const usize wu = as<usize>(w);
     StrelMask out;
@@ -854,11 +854,11 @@ Result<StrelMask> strel_line(f64 length, f64 theta_deg, Allocator* alloc) {
     out.mask = Array<u8>(hu * wu, u8{0}, alloc);
     const f64 r0 = as<f64>(h - 1) * 0.5;
     const f64 c0 = as<f64>(w - 1) * 0.5;
-    const i32 nstep = max(1, as<i32>(ceil(length)));
+    const i32 nstep = max(1, as<i32>(keel::ceil(length)));
     for (i32 k = 0; k < nstep; ++k) {
         const f64 t = (nstep > 1) ? (as<f64>(k) / as<f64>(nstep - 1) - 0.5) * (length - 1.0) : 0.0;
-        const i32 rr = as<i32>(round(r0 + t * sin(th)));
-        const i32 cc = as<i32>(round(c0 + t * cos(th)));
+        const i32 rr = as<i32>(keel::round(r0 + t * keel::sin(th)));
+        const i32 cc = as<i32>(keel::round(c0 + t * keel::cos(th)));
         if (rr >= 0 && rr < h && cc >= 0 && cc < w) {
             out.mask[as<usize>(cc) * hu + as<usize>(rr)] = 1;
         }
@@ -1540,7 +1540,7 @@ Error imimposemin_2d(MatRef<f64> img, MatRef<u8> bw, bool is_float_class, i32 co
         max_i = 0.0;
     }
     const f64 h = is_float_class ? ((max_i - min_i) / 1000.0) : 1.0;
-    const f64 cap_t = (is_finite(max_i) ? max_i : 0.0) + abs(h) + 1.0;
+    const f64 cap_t = (is_finite(max_i) ? max_i : 0.0) + keel::abs(h) + 1.0;
 
     ArenaTemp scratch = get_scratch(alloc);
     Array<f64> m_inv(n, scratch.allocator());

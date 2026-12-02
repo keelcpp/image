@@ -95,14 +95,14 @@ void fill_dct_twiddles(usize n, bool inverse, MutArrayRef<c64> tw) noexcept {
         return;
     }
     const f64 nd = as<f64>(n);
-    const f64 w0 = inverse ? sqrt(nd) : sqrt(1.0 / nd);
-    const f64 wk = inverse ? sqrt(2.0 * nd) : sqrt(2.0 / nd);
+    const f64 w0 = inverse ? keel::sqrt(nd) : keel::sqrt(1.0 / nd);
+    const f64 wk = inverse ? keel::sqrt(2.0 * nd) : keel::sqrt(2.0 / nd);
     const f64 sign = inverse ? 1.0 : -1.0;
     const f64 step = sign * kPi / (2.0 * nd);
     tw[0] = c64{w0, 0.0};
     for (usize k = 1; k < n; ++k) {
         const f64 ang = step * as<f64>(k);
-        tw[k] = c64{wk * cos(ang), wk * sin(ang)};
+        tw[k] = c64{wk * keel::cos(ang), wk * keel::sin(ang)};
     }
 }
 
@@ -140,14 +140,14 @@ Error dct_matrix(MutMatRef<f64> out) noexcept {
     const usize n = out.rows();
     f64* out_col_major = out.data();
     const f64 nd = as<f64>(n);
-    const f64 w0 = sqrt(1.0 / nd);
-    const f64 wk = sqrt(2.0 / nd);
+    const f64 w0 = keel::sqrt(1.0 / nd);
+    const f64 wk = keel::sqrt(2.0 / nd);
     const f64 pi_over_2n = kPi / (2.0 * nd);
     for (usize col = 0; col < n; ++col) {
         const f64 two_n_plus_1 = as<f64>(2 * col + 1);
         for (usize k = 0; k < n; ++k) {
             const f64 w = (k == 0) ? w0 : wk;
-            out_col_major[col * n + k] = w * cos(pi_over_2n * as<f64>(k) * two_n_plus_1);
+            out_col_major[col * n + k] = w * keel::cos(pi_over_2n * as<f64>(k) * two_n_plus_1);
         }
     }
     return Error::ok();
@@ -372,8 +372,8 @@ Error phantom_from_ellipses(MatRef<f64> ellipses_nx6, MutMatRef<f64> out_nxn, Al
         if (!(a2 > 0.0) || !(b2 > 0.0) || !is_finite(a2) || !is_finite(b2)) {
             continue;
         }
-        const f64 cos_p = cos(phi);
-        const f64 sin_p = sin(phi);
+        const f64 cos_p = keel::cos(phi);
+        const f64 sin_p = keel::sin(phi);
         for (usize c = 0; c < n; ++c) {
             const f64 x = xvals[c] - x0;
             const usize col_off = c * n;
@@ -599,7 +599,7 @@ Error normxcorr2(MatRef<f64> templ, MatRef<f64> img, MutMatRef<f64> out, Allocat
             if (var_b < 0.0) {
                 var_b = 0.0;
             }
-            const f64 denom = sqrt(var_b * sumsq_a);
+            const f64 denom = keel::sqrt(var_b * sumsq_a);
             denoms[c * out_h + r] = denom;
             if (denom > max_denom) {
                 max_denom = denom;
@@ -626,8 +626,8 @@ namespace {
 
 template <typename Fn>
 f64 fminbnd_brent(Fn f, f64 ax, f64 bx, f64 tol, i32 maxiter) noexcept {
-    const f64 seps = sqrt(Limits<f64>::kEpsilon);
-    const f64 c = 0.5 * (3.0 - sqrt(5.0));
+    const f64 seps = keel::sqrt(Limits<f64>::kEpsilon);
+    const f64 c = 0.5 * (3.0 - keel::sqrt(5.0));
     f64 a = ax;
     f64 b = bx;
     f64 v = a + c * (b - a);
@@ -640,15 +640,15 @@ f64 fminbnd_brent(Fn f, f64 ax, f64 bx, f64 tol, i32 maxiter) noexcept {
     f64 fw = fx;
     i32 iter = 0;
     f64 xm = 0.5 * (a + b);
-    f64 tol1 = seps * abs(xf) + tol / 3.0;
+    f64 tol1 = seps * keel::abs(xf) + tol / 3.0;
     f64 tol2 = 2.0 * tol1;
 
-    while (abs(xf - xm) > tol2 - 0.5 * (b - a)) {
+    while (keel::abs(xf - xm) > tol2 - 0.5 * (b - a)) {
         if (++iter > maxiter) {
             break;
         }
         bool gold = true;
-        if (abs(e) > tol1) {
+        if (keel::abs(e) > tol1) {
             const f64 r = (xf - w) * (fx - fv);
             f64 q = (xf - v) * (fx - fw);
             f64 p = (xf - v) * q - (xf - w) * r;
@@ -656,10 +656,10 @@ f64 fminbnd_brent(Fn f, f64 ax, f64 bx, f64 tol, i32 maxiter) noexcept {
             if (q > 0.0) {
                 p = -p;
             }
-            q = abs(q);
+            q = keel::abs(q);
             const f64 etemp = e;
             e = d;
-            if (abs(p) < abs(0.5 * q * etemp) && p > q * (a - xf) && p < q * (b - xf)) {
+            if (keel::abs(p) < keel::abs(0.5 * q * etemp) && p > q * (a - xf) && p < q * (b - xf)) {
                 d = p / q;
                 const f64 u = xf + d;
                 if (u - a < tol2 || b - u < tol2) {
@@ -674,7 +674,7 @@ f64 fminbnd_brent(Fn f, f64 ax, f64 bx, f64 tol, i32 maxiter) noexcept {
             d = c * e;
         }
         const f64 si = (d >= 0.0) ? 1.0 : -1.0;
-        const f64 u = xf + ((abs(d) >= tol1) ? d : tol1 * si);
+        const f64 u = xf + ((keel::abs(d) >= tol1) ? d : tol1 * si);
         const f64 fu = f(u);
         if (fu <= fx) {
             if (u >= xf) {
@@ -705,7 +705,7 @@ f64 fminbnd_brent(Fn f, f64 ax, f64 bx, f64 tol, i32 maxiter) noexcept {
             }
         }
         xm = 0.5 * (a + b);
-        tol1 = seps * abs(xf) + tol / 3.0;
+        tol1 = seps * keel::abs(xf) + tol / 3.0;
         tol2 = 2.0 * tol1;
     }
     return xf;
@@ -759,7 +759,7 @@ Error deconvwnr_2d(MatRef<f64> img, MatRef<f64> psf, ArrayRef<f64> ncorr_col_maj
         KEEL_TRY(fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
                                 keel::fft::FftDirection::Forward, a));
         for (usize i = 0; i < plane; ++i) {
-            su[i] = sqrt(fbuf[i].re * fbuf[i].re + fbuf[i].im * fbuf[i].im);
+            su[i] = keel::sqrt(fbuf[i].re * fbuf[i].re + fbuf[i].im * fbuf[i].im);
         }
     }
 
@@ -774,7 +774,7 @@ Error deconvwnr_2d(MatRef<f64> img, MatRef<f64> psf, ArrayRef<f64> ncorr_col_maj
         KEEL_TRY(fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
                                 keel::fft::FftDirection::Forward, a));
         for (usize i = 0; i < plane; ++i) {
-            sx[i] = sqrt(fbuf[i].re * fbuf[i].re + fbuf[i].im * fbuf[i].im);
+            sx[i] = keel::sqrt(fbuf[i].re * fbuf[i].re + fbuf[i].im * fbuf[i].im);
         }
     }
 
@@ -784,7 +784,7 @@ Error deconvwnr_2d(MatRef<f64> img, MatRef<f64> psf, ArrayRef<f64> ncorr_col_maj
     KEEL_TRY(fft2_col_major(cbuf.as_ref(), fbuf.as_mut_ref(), height, width,
                             keel::fft::FftDirection::Forward, a));
 
-    const f64 sqrt_eps = sqrt(Limits<f64>::kEpsilon);
+    const f64 sqrt_eps = keel::sqrt(Limits<f64>::kEpsilon);
     for (usize i = 0; i < plane; ++i) {
         const c64 hk = h_otf[i];
         const f64 m2 = hk.re * hk.re + hk.im * hk.im;
@@ -1001,7 +1001,7 @@ Result<f64> deconvreg_2d(MatRef<f64> img, MatRef<f64> psf, f64 noise_power, f64 
     KEEL_TRY(fft2_col_major(cbuf.as_ref(), fi.as_mut_ref(), height, width,
                             keel::fft::FftDirection::Forward, a));
 
-    const f64 seps = sqrt(Limits<f64>::kEpsilon);
+    const f64 seps = keel::sqrt(Limits<f64>::kEpsilon);
     f64 lagra = lambda_lo;
     if (lambda_lo < lambda_hi) {
         Array<f64> r4g2(a);
@@ -1013,7 +1013,7 @@ Result<f64> deconvreg_2d(MatRef<f64> img, MatRef<f64> psf, f64 noise_power, f64 
         Array<f64> h2r22(a);
         h2r22.resize(plane);
         for (usize i = 0; i < plane; ++i) {
-            const f64 abs_fi = sqrt(fi[i].re * fi[i].re + fi[i].im * fi[i].im);
+            const f64 abs_fi = keel::sqrt(fi[i].re * fi[i].re + fi[i].im * fi[i].im);
             const f64 t = r2[i] * abs_fi;
             r4g2[i] = t * t;
             h4[i] = h2[i] * h2[i];
@@ -1027,7 +1027,7 @@ Result<f64> deconvreg_2d(MatRef<f64> img, MatRef<f64> psf, f64 noise_power, f64 
                 const f64 denom = h4[i] + lam * h2r22[i] + lam * lam * r4[i] + seps;
                 s += r4g2[i] / denom;
             }
-            return abs(lam * lam * s - scaled_np);
+            return keel::abs(lam * lam * s - scaled_np);
         };
         lagra = fminbnd_brent(res_offset, lambda_lo, lambda_hi, 1e-4, 500);
     }

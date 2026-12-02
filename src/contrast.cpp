@@ -37,7 +37,7 @@ void clip_histogram(f64* hist, i32 nbins, f64 clip_limit) noexcept {
         if (hist[b] > clip_limit) total_excess += hist[b] - clip_limit;
     }
 
-    const f64 avg_incr = floor(total_excess / as<f64>(nbins));
+    const f64 avg_incr = keel::floor(total_excess / as<f64>(nbins));
     const f64 upper_limit = clip_limit - avg_incr;
     for (i32 k = 0; k < nbins; ++k) {
         if (hist[k] > clip_limit) {
@@ -55,7 +55,7 @@ void clip_histogram(f64* hist, i32 nbins, f64 clip_limit) noexcept {
     i32 stale = 0;
     while (total_excess > 0.0) {
         const f64 before = total_excess;
-        i32 step = as<i32>(floor(as<f64>(nbins) / total_excess));
+        i32 step = as<i32>(keel::floor(as<f64>(nbins) / total_excess));
         if (step < 1) step = 1;
         for (i32 m = k; m < nbins; m += step) {
             if (hist[m] < clip_limit) {
@@ -80,17 +80,17 @@ f64 map_probability(f64 p, ClaheDistribution dist, f64 alpha, f64 out_min, f64 o
     switch (dist) {
         case ClaheDistribution::Rayleigh: {
             const f64 hconst = 2.0 * alpha * alpha;
-            const f64 vmax = 1.0 - exp(-1.0 / hconst);
+            const f64 vmax = 1.0 - keel::exp(-1.0 / hconst);
             f64 val = vmax * p;
             if (val >= 1.0) val = 1.0 - kEps;
-            const f64 temp = sqrt(-hconst * log(1.0 - val));
+            const f64 temp = keel::sqrt(-hconst * keel::log(1.0 - val));
             return min(out_min + temp * span, out_max);
         }
         case ClaheDistribution::Exponential: {
-            const f64 vmax = 1.0 - exp(-alpha);
+            const f64 vmax = 1.0 - keel::exp(-alpha);
             f64 val = vmax * p;
             if (val >= 1.0) val = 1.0 - kEps;
-            const f64 temp = -(1.0 / alpha) * log(1.0 - val);
+            const f64 temp = -(1.0 / alpha) * keel::log(1.0 - val);
             return min(out_min + temp * span, out_max);
         }
         case ClaheDistribution::Uniform:
@@ -102,7 +102,7 @@ f64 map_probability(f64 p, ClaheDistribution dist, f64 alpha, f64 out_min, f64 o
 inline i32 level_of_unit(f64 u, i32 bins) noexcept {
     if (is_nan(u) || u <= 0.0) return 0;
     if (u >= 1.0) return bins - 1;
-    i32 b = as<i32>(round(u * as<f64>(bins - 1)));
+    i32 b = as<i32>(keel::round(u * as<f64>(bins - 1)));
     if (b < 0) b = 0;
     if (b >= bins) b = bins - 1;
     return b;
@@ -122,7 +122,7 @@ Error gaussian_filter_2d(MatRef<f64> in, f64 sigma, i32 filter_size, bool symmet
     f64* out_col_major = out.data();
     if (!is_finite(sigma) || sigma > 1e6) return Error{ErrorCode::InvalidArgument, 0};
     if (filter_size <= 0) {
-        filter_size = (sigma > 0.0) ? (2 * as<i32>(ceil(2.0 * sigma)) + 1) : 3;
+        filter_size = (sigma > 0.0) ? (2 * as<i32>(keel::ceil(2.0 * sigma)) + 1) : 3;
         if (filter_size < 3) filter_size = 3;
     }
     if ((filter_size % 2) == 0) filter_size += 1;
@@ -140,7 +140,7 @@ Error gaussian_filter_2d(MatRef<f64> in, f64 sigma, i32 filter_size, bool symmet
     f64 gsum = 0.0;
     for (i32 i = 0; i < filter_size; ++i) {
         const f64 d = as<f64>(i) - cx;
-        g[as<usize>(i)] = exp(-d * d * inv2s2);
+        g[as<usize>(i)] = keel::exp(-d * d * inv2s2);
         gsum += g[as<usize>(i)];
     }
     if (gsum > 0.0) {
@@ -240,7 +240,7 @@ Error imadjust_unit(ArrayRef<f64> unit_in, f64 low_in, f64 high_in, f64 low_out,
     const f64 out_span = high_out - low_out;
     for (usize i = 0; i < unit_in.size(); ++i) {
         const f64 t = clamp((unit_in[i] - low_in) * inv_range, 0.0, 1.0);
-        unit_out[i] = pow(t, gamma) * out_span + low_out;
+        unit_out[i] = keel::pow(t, gamma) * out_span + low_out;
     }
     return Error::ok();
 }
@@ -367,8 +367,8 @@ Error clahe_2d(MatRef<f64> img_mat, const ClaheOptions& opts, MutMatRef<f64> out
 
     const usize n_tiles = as<usize>(num_tiles_r) * as<usize>(num_tiles_c);
     const f64 num_pix = as<f64>(tile_h * tile_w);
-    const f64 min_clip = ceil(num_pix / as<f64>(nbins));
-    const f64 clip_count = min_clip + round(clip_limit * (num_pix - min_clip));
+    const f64 min_clip = keel::ceil(num_pix / as<f64>(nbins));
+    const f64 clip_count = min_clip + keel::round(clip_limit * (num_pix - min_clip));
 
     Array<f64> luts(n_tiles * as<usize>(nbins), 0.0, sa);
     Array<f64> hist(as<usize>(nbins), 0.0, sa);
@@ -504,10 +504,10 @@ Result<f64> multithresh_otsu(ArrayRef<f64> data, i32 num_levels, bool integer_sc
         i64 b = 0;
         if (integer_scale) {
             const f32 fs = as<f32>(x - min_a) / as<f32>(max_a - min_a);
-            b = as<i64>(round(as<f64>(fs * 255.0f)));
+            b = as<i64>(keel::round(as<f64>(fs * 255.0f)));
         } else {
             const f64 s = (x - min_a) / (max_a - min_a);
-            b = as<i64>(round(s * 255.0));
+            b = as<i64>(keel::round(s * 255.0));
         }
         return clamp(as<i32>(b), i32{0}, i32{255});
     };
@@ -649,7 +649,7 @@ Result<f64> multithresh_otsu(ArrayRef<f64> data, i32 num_levels, bool integer_sc
 
     for (i32 k = 0; k < num_levels; ++k) {
         f64 v = min_a + thresh_bins[k] / 255.0 * (max_a - min_a);
-        if (integer_scale) v = round(v);
+        if (integer_scale) v = keel::round(v);
         out_thresh[as<usize>(k)] = v;
     }
 
@@ -716,7 +716,7 @@ Error imhistmatch_unit(ArrayRef<f64> in_unit, ArrayRef<f64> ref_unit, i32 npts, 
         }
     }
 
-    const f64 clamp_thr = -as<f64>(ni) * sqrt(Limits<f64>::kEpsilon);
+    const f64 clamp_thr = -as<f64>(ni) * keel::sqrt(Limits<f64>::kEpsilon);
     const f64 denom = (nbins > 1) ? as<f64>(nbins - 1) : 1.0;
     Array<f64> T(as<usize>(npts), 0.0, sa);
     for (i32 j = 0; j < npts; ++j) {
@@ -796,7 +796,7 @@ Error flatfield_2d(VolRef<f64> unit_planar, f64 sigma, MatRef<u8> mask, MutVolRe
         return Error{ErrorCode::InvalidArgument, 0};
     }
 
-    i32 filter_size = 2 * as<i32>(ceil(2.0 * sigma)) + 1;
+    i32 filter_size = 2 * as<i32>(keel::ceil(2.0 * sigma)) + 1;
     if (filter_size < 3) filter_size = 3;
 
     const bool have_mask = !mask.empty();
@@ -851,12 +851,12 @@ Error wcodemat(VolRef<f64> x, i32 nb, WcodematMode mode, bool absol, MutVolRef<f
 
     auto vget = [&](usize i) noexcept -> f64 {
         const f64 v = x_col_major[i];
-        return absol ? abs(v) : v;
+        return absol ? keel::abs(v) : v;
     };
     auto encode = [&](f64 v, f64 mn, f64 mx) noexcept -> f64 {
         const f64 span = mx - mn;
         if (span == 0.0) return 0.0;
-        f64 y = floor((v - mn) / span * as<f64>(nb));
+        f64 y = keel::floor((v - mn) / span * as<f64>(nb));
         return clamp(y, 0.0, as<f64>(nb - 1));
     };
 
@@ -919,7 +919,7 @@ f64 shannon_entropy(ArrayRef<f64> hist_counts) noexcept {
     for (usize i = 0; i < hist_counts.size(); ++i) {
         if (!(hist_counts[i] > 0.0) || !is_finite(hist_counts[i])) continue;
         const f64 p = hist_counts[i] / total;
-        h -= p * (log(p) / kLn2);
+        h -= p * (keel::log(p) / kLn2);
     }
     return h;
 }

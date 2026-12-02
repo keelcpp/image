@@ -54,7 +54,7 @@ void build_3x3x3_kernel(const f64 rows3[3][3][3], f64 k[27]) noexcept {
 f64 max_abs(ArrayRef<f64> v) noexcept {
     f64 mx = 0.0;
     for (usize i = 0; i < v.size(); ++i) {
-        const f64 a = abs(v[i]);
+        const f64 a = keel::abs(v[i]);
         if (a > mx) {
             mx = a;
         }
@@ -69,8 +69,8 @@ Error canny_edge_2d(MatRef<f64> img, f64 high_frac_in, MutMatRef<u8> out, Alloca
     u8* out_data = out.data();
     fill(out_data, out_data + total, u8{0});
 
-    const f64 sigma = sqrt(2.0);
-    const i32 hw = max(i32{1}, as<i32>(ceil(3.0 * sigma)));
+    const f64 sigma = keel::sqrt(2.0);
+    const i32 hw = max(i32{1}, as<i32>(keel::ceil(3.0 * sigma)));
     const usize l = as<usize>(2 * hw + 1);
     Array<f64> g(a);
     g.resize(l);
@@ -79,13 +79,13 @@ Error canny_edge_2d(MatRef<f64> img, f64 high_frac_in, MutMatRef<u8> out, Alloca
     f64 gsum = 0.0;
     for (usize i = 0; i < l; ++i) {
         const f64 x = as<f64>(as<i32>(i) - hw);
-        g[i] = exp(-(x * x) / (2.0 * sigma * sigma));
+        g[i] = keel::exp(-(x * x) / (2.0 * sigma * sigma));
         gsum += g[i];
     }
     for (usize i = 0; i < l; ++i) {
         g[i] /= gsum;
         const f64 x = as<f64>(as<i32>(i) - hw);
-        dg[i] = -x * exp(-(x * x) / (2.0 * sigma * sigma));
+        dg[i] = -x * keel::exp(-(x * x) / (2.0 * sigma * sigma));
     }
 
     Array<f64> tmp(a);
@@ -137,8 +137,8 @@ Error canny_edge_2d(MatRef<f64> img, f64 high_frac_in, MutMatRef<u8> out, Alloca
             }
             const f64 gxv = gx[i];
             const f64 gyv = gy[i];
-            const f64 agx = abs(gxv);
-            const f64 agy = abs(gyv);
+            const f64 agx = keel::abs(gxv);
+            const f64 agy = keel::abs(gyv);
             bool peak = false;
             const bool same_sign = (gxv * gyv >= 0.0);
             if (agx >= agy) {
@@ -484,7 +484,7 @@ Error edge_2d(MatRef<f64> img, EdgeMethod method, f64 thresh, MutMatRef<u8> out,
                             continue;
                         }
                         const f64 bv = y[as<usize>(cc) * height + as<usize>(rr)];
-                        if (av * bv < 0.0 && abs(av - bv) > th) {
+                        if (av * bv < 0.0 && keel::abs(av - bv) > th) {
                             zc = true;
                         }
                     }
@@ -518,7 +518,7 @@ Error edge_2d(MatRef<f64> img, EdgeMethod method, f64 thresh, MutMatRef<u8> out,
     Array<f64> gmag(a);
     gmag.resize(total);
     for (usize i = 0; i < total; ++i) {
-        gmag[i] = sqrt(gx[i] * gx[i] + gy[i] * gy[i]);
+        gmag[i] = keel::sqrt(gx[i] * gx[i] + gy[i] * gy[i]);
     }
     const f64 th = is_nan(thresh) ? (auto_frac * max_abs(gmag.as_ref())) : thresh;
     for (usize i = 0; i < total; ++i) {
@@ -650,7 +650,7 @@ Error cornermetric_2d(MatRef<f64> unit_img, CornerMethod method, f64 sensitivity
         for (usize i = 0; i < total; ++i) {
             const f64 s = af[i] + bf[i];
             const f64 d = af[i] - bf[i];
-            out_col_major[i] = (s - sqrt(d * d + 4.0 * cf[i] * cf[i])) * 0.5;
+            out_col_major[i] = (s - keel::sqrt(d * d + 4.0 * cf[i] * cf[i])) * 0.5;
         }
     }
     return Error::ok();
@@ -792,9 +792,9 @@ Result<HoughResult> hough_2d(MatRef<u8> bw, f64 rho_res, ArrayRef<f64> theta_deg
             return ErrorCode::InvalidArgument;
         }
     }
-    const f64 d_diag = sqrt(as<f64>(height - 1) * as<f64>(height - 1) +
+    const f64 d_diag = keel::sqrt(as<f64>(height - 1) * as<f64>(height - 1) +
                             as<f64>(width - 1) * as<f64>(width - 1));
-    const usize q = (d_diag == 0.0) ? 0 : as<usize>(ceil(d_diag / rho_res));
+    const usize q = (d_diag == 0.0) ? 0 : as<usize>(keel::ceil(d_diag / rho_res));
     const usize nrho = 2 * q + 1;
 
     HoughResult res(alloc);
@@ -818,8 +818,8 @@ Result<HoughResult> hough_2d(MatRef<u8> bw, f64 rho_res, ArrayRef<f64> theta_deg
     Array<f64> sin_t(a);
     sin_t.resize(ntheta);
     for (usize k = 0; k < ntheta; ++k) {
-        cos_t[k] = cos(theta_deg[k] * kDeg2Rad);
-        sin_t[k] = sin(theta_deg[k] * kDeg2Rad);
+        cos_t[k] = keel::cos(theta_deg[k] * kDeg2Rad);
+        sin_t[k] = keel::sin(theta_deg[k] * kDeg2Rad);
     }
 
     const u8* bw_col_major = bw.data();
@@ -889,10 +889,10 @@ Result<Array<BoundaryPoint>> houghpeaks_2d(MatRef<f64> h_acc, usize num_peaks, f
             if (theta_deg[i] < min_t) min_t = theta_deg[i];
             if (theta_deg[i] > max_t) max_t = theta_deg[i];
         }
-        const f64 t_res = abs(max_t - min_t) / as<f64>(theta_deg.size() - 1);
-        is_antisym = abs(min_t + t_res * as<f64>(nhood_theta)) <= max_t;
+        const f64 t_res = keel::abs(max_t - min_t) / as<f64>(theta_deg.size() - 1);
+        is_antisym = keel::abs(min_t + t_res * as<f64>(nhood_theta)) <= max_t;
     } else if (theta_deg.size() == 0) {
-        is_antisym = abs(-90.0 + as<f64>(nhood_theta)) <= 89.0;
+        is_antisym = keel::abs(-90.0 + as<f64>(nhood_theta)) <= 89.0;
     }
 
     ArenaTemp scratch = keel::get_scratch(alloc);
@@ -1012,8 +1012,8 @@ Result<Array<HoughLine>> houghlines_2d(MatRef<u8> bw, ArrayRef<f64> theta_deg, A
             continue;
         }
         const f64 theta_c = theta_deg[as<usize>(cbin)] * kDeg2Rad;
-        const f64 cos_t = cos(theta_c);
-        const f64 sin_t = sin(theta_c);
+        const f64 cos_t = keel::cos(theta_c);
+        const f64 sin_t = keel::sin(theta_c);
 
         idx.clear();
         for (usize i = 0; i < np; ++i) {
@@ -1145,7 +1145,7 @@ Result<Array<CircleDetection>> imfindcircles_2d(MatRef<f64> gray, f64 rmin, f64 
     f64 gmax = 0.0;
     for (usize i = 0; i < total; ++i) {
         const f64 gm = opts.use_single_grad ? as<f64>(hypot(as<f32>(gx[i]), as<f32>(gy[i])))
-                                            : hypot(gx[i], gy[i]);
+                                            : keel::hypot(gx[i], gy[i]);
         grad_mag[i] = gm;
         if (gm > gmax) {
             gmax = gm;
@@ -1222,15 +1222,15 @@ Result<Array<CircleDetection>> imfindcircles_2d(MatRef<f64> gray, f64 rmin, f64 
     w0_re.resize(nr);
     Array<f64> w0_im(a);
     w0_im.assign(nr, 0.0);
-    const f64 ln_r1 = log(rad_vec.front());
-    const f64 ln_rend = log(rad_vec.back());
+    const f64 ln_r1 = keel::log(rad_vec.front());
+    const f64 ln_rend = keel::log(rad_vec.back());
     for (usize k = 0; k < nr; ++k) {
         rr_signed[k] = pol_sign * rad_vec[k];
         const f64 inv_circ = 1.0 / (2.0 * kPi * rad_vec[k]);
         if (opts.method == CircleMethod::PhaseCode && nr > 1) {
-            const f64 phi = ((log(rad_vec[k]) - ln_r1) / (ln_rend - ln_r1) * 2.0 * kPi) - kPi;
-            w0_re[k] = cos(phi) * inv_circ;
-            w0_im[k] = sin(phi) * inv_circ;
+            const f64 phi = ((keel::log(rad_vec[k]) - ln_r1) / (ln_rend - ln_r1) * 2.0 * kPi) - kPi;
+            w0_re[k] = keel::cos(phi) * inv_circ;
+            w0_im[k] = keel::sin(phi) * inv_circ;
         } else {
             w0_re[k] = inv_circ;
             w0_im[k] = 0.0;
@@ -1260,7 +1260,7 @@ Result<Array<CircleDetection>> imfindcircles_2d(MatRef<f64> gray, f64 rmin, f64 
     accum_abs.resize(total);
     bool any_nz = false;
     for (usize i = 0; i < total; ++i) {
-        accum_abs[i] = hypot(accum_re[i], accum_im[i]);
+        accum_abs[i] = keel::hypot(accum_re[i], accum_im[i]);
         if (accum_abs[i] != 0.0) {
             any_nz = true;
         }
@@ -1307,7 +1307,7 @@ Result<Array<CircleDetection>> imfindcircles_2d(MatRef<f64> gray, f64 rmin, f64 
 
     const f64 accum_thresh = 1.0 - opts.sensitivity;
     const f64 eps_t = (accum_thresh > 0.0)
-                          ? (nextafter(accum_thresh, Limits<f64>::infinity()) - accum_thresh)
+                          ? (keel::nextafter(accum_thresh, Limits<f64>::infinity()) - accum_thresh)
                           : 0.0;
     const f64 supp_thresh = max(accum_thresh - eps_t, 0.0);
     Array<f64> hd(a);
@@ -1403,13 +1403,13 @@ Result<Array<CircleDetection>> imfindcircles_2d(MatRef<f64> gray, f64 rmin, f64 
             const i64 r_idx = clamp<i64>(round_i64(cands[k].yc) - 1, 0, ml - 1);
             const i64 c_idx = clamp<i64>(round_i64(cands[k].xc) - 1, 0, nl - 1);
             const usize aidx = as<usize>(c_idx) * height + as<usize>(r_idx);
-            const f64 cen_phase = atan2(accum_im[aidx], accum_re[aidx]);
-            rad = exp(((cen_phase + kPi) / (2.0 * kPi) * (ln_rend - ln_r1)) + ln_r1);
+            const f64 cen_phase = keel::atan2(accum_im[aidx], accum_re[aidx]);
+            rad = keel::exp(((cen_phase + kPi) / (2.0 * kPi) * (ln_rend - ln_r1)) + ln_r1);
         } else {
-            const i64 left = max<i64>(as<i64>(floor(cands[k].xc - rmax)), 1);
-            const i64 right = min<i64>(as<i64>(ceil(cands[k].xc + rmax)), nl);
-            const i64 top = max<i64>(as<i64>(floor(cands[k].yc - rmax)), 1);
-            const i64 bottom = min<i64>(as<i64>(ceil(cands[k].yc + rmax)), ml);
+            const i64 left = max<i64>(as<i64>(keel::floor(cands[k].xc - rmax)), 1);
+            const i64 right = min<i64>(as<i64>(keel::ceil(cands[k].xc + rmax)), nl);
+            const i64 top = max<i64>(as<i64>(keel::floor(cands[k].yc - rmax)), 1);
+            const i64 bottom = min<i64>(as<i64>(keel::ceil(cands[k].yc + rmax)), ml);
             const i64 r1_int = round_i64(rmin);
             const i64 r2_int = round_i64(rmax);
             const usize nbins = as<usize>(r2_int - r1_int + 1);
@@ -1418,7 +1418,7 @@ Result<Array<CircleDetection>> imfindcircles_2d(MatRef<f64> gray, f64 rmin, f64 
             for (i64 cc = left; cc <= right; ++cc) {
                 for (i64 rr = top; rr <= bottom; ++rr) {
                     const i64 rbin = round_i64(
-                        hypot(as<f64>(cc) - cands[k].xc, as<f64>(rr) - cands[k].yc));
+                        keel::hypot(as<f64>(cc) - cands[k].xc, as<f64>(rr) - cands[k].yc));
                     if (rbin >= r1_int && rbin <= r2_int) {
                         hbin[as<usize>(rbin - r1_int)] +=
                             grad_mag[as<usize>(cc - 1) * height + as<usize>(rr - 1)];

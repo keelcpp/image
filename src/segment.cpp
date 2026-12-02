@@ -45,7 +45,7 @@ i32 fill_chamfer_steps(GeodesicMetric metric, StaticArray<ChamferStep, 8>& steps
         steps[3] = {0, 1, 1.0};
         return 4;
     }
-    const f64 diag = (metric == GeodesicMetric::Chessboard) ? 1.0 : sqrt(2.0);
+    const f64 diag = (metric == GeodesicMetric::Chessboard) ? 1.0 : keel::sqrt(2.0);
     steps[0] = {-1, 0, 1.0};
     steps[1] = {1, 0, 1.0};
     steps[2] = {0, -1, 1.0};
@@ -84,7 +84,7 @@ Result<Array<i32>> reducepoly_impl(ArrayRef<T> xs, ArrayRef<T> ys, f64 tolerance
     }
     const T sdx = max_x - min_x;
     const T sdy = max_y - min_y;
-    const T scaling = sqrt(sdx * sdx + sdy * sdy);
+    const T scaling = keel::sqrt(sdx * sdx + sdy * sdy);
     constexpr f64 kEps = 2.220446049250313e-16;
     const T tol_eff = as<T>((tolerance == 0.0) ? kEps : tolerance) * scaling;
 
@@ -113,7 +113,7 @@ Result<Array<i32>> reducepoly_impl(ArrayRef<T> xs, ArrayRef<T> ys, f64 tolerance
         const T y2 = ys[as<usize>(sp.hi)];
         const T dx = x2 - x1;
         const T dy = y2 - y1;
-        const T d_node = sqrt(dx * dx + dy * dy);
+        const T d_node = keel::sqrt(dx * dx + dy * dy);
 
         T max_d = as<T>(-1);
         i32 far_idx = -1;
@@ -123,11 +123,11 @@ Result<Array<i32>> reducepoly_impl(ArrayRef<T> xs, ArrayRef<T> ys, f64 tolerance
             T d = as<T>(0);
             if (as<f64>(d_node) > kEps) {
                 const T det = (x2 * yk - y2 * xk) - x1 * (yk - y2) + y1 * (xk - x2);
-                d = abs(det) / d_node;
+                d = keel::abs(det) / d_node;
             } else {
                 const T ex = xk - x1;
                 const T ey = yk - y1;
-                d = sqrt(ex * ex + ey * ey);
+                d = keel::sqrt(ex * ex + ey * ey);
             }
             if (d > max_d) {
                 max_d = d;
@@ -275,7 +275,7 @@ Error grayconnected_2d(MatRef<f64> img, i32 seed_row, i32 seed_col, f64 tol, Mut
             if (out_col_major[nb]) {
                 continue;
             }
-            if (!(abs(img_col_major[nb] - seed_val) <= tol)) {
+            if (!(keel::abs(img_col_major[nb] - seed_val) <= tol)) {
                 continue;
             }
             out_col_major[nb] = 1;
@@ -298,7 +298,7 @@ Error graydiffweight(ArrayRef<f64> img, f64 ref_gray_val, f64 rolloff_factor, f6
     f64 dmin = Limits<f64>::infinity();
     f64 dmax = -Limits<f64>::infinity();
     for (usize i = 0; i < n; ++i) {
-        const f64 v = abs(img[i] - ref_gray_val);
+        const f64 v = keel::abs(img[i] - ref_gray_val);
         out_weights[i] = v;
         if (v < dmin) dmin = v;
         if (v > dmax) dmax = v;
@@ -315,7 +315,7 @@ Error graydiffweight(ArrayRef<f64> img, f64 ref_gray_val, f64 rolloff_factor, f6
         if (finite_cutoff && d > cutoff) {
             s = kHi;
         }
-        out_weights[i] = 1.0 / pow(s, inv_rolloff);
+        out_weights[i] = 1.0 / keel::pow(s, inv_rolloff);
     }
     return Error::ok();
 }
@@ -341,8 +341,8 @@ Error gradientweight_2d(MatRef<f64> img, f64 sigma_x, f64 sigma_y, f64 rolloff_f
         if (img_col_major[i] < min_i) min_i = img_col_major[i];
         if (img_col_major[i] > max_i) max_i = img_col_major[i];
     }
-    const f64 abs_max = max(abs(min_i), abs(max_i));
-    const f64 eps_i = nextafter(abs_max, Limits<f64>::infinity()) - abs_max;
+    const f64 abs_max = max(keel::abs(min_i), keel::abs(max_i));
+    const f64 eps_i = keel::nextafter(abs_max, Limits<f64>::infinity()) - abs_max;
     if (max_i - eps_i * 1000.0 <= min_i) {
         fill(out_weights_col_major, out_weights_col_major + total, 1.0);
         return Error::ok();
@@ -351,14 +351,14 @@ Error gradientweight_2d(MatRef<f64> img, f64 sigma_x, f64 sigma_y, f64 rolloff_f
     ArenaTemp scratch = keel::get_scratch(alloc);
     Allocator* a = scratch.allocator();
     auto build_dog = [&](f64 sigma, i32 norm_count) -> Array<f64> {
-        const i32 r = as<i32>(ceil(2.0 * sigma));
+        const i32 r = as<i32>(keel::ceil(2.0 * sigma));
         const usize len = as<usize>(2 * r + 1);
         Array<f64> h(a);
         h.resize(len);
         f64 norm = 0.0;
         for (i32 k = 0; k < as<i32>(len); ++k) {
             const i32 x = k - r;
-            h[as<usize>(k)] = -as<f64>(x) * exp(-as<f64>(x * x) / (2.0 * sigma * sigma));
+            h[as<usize>(k)] = -as<f64>(x) * keel::exp(-as<f64>(x * x) / (2.0 * sigma * sigma));
             if (k < norm_count) {
                 norm += h[as<usize>(k)];
             }
@@ -372,7 +372,7 @@ Error gradientweight_2d(MatRef<f64> img, f64 sigma_x, f64 sigma_y, f64 rolloff_f
         return h;
     };
 
-    const i32 rx = as<i32>(ceil(2.0 * sigma_x));
+    const i32 rx = as<i32>(keel::ceil(2.0 * sigma_x));
     Array<f64> hx = build_dog(sigma_x, rx);
     // Match reference engine convention: hy normalises using filtRadius(1) (rx).
     Array<f64> hy = build_dog(sigma_y, rx);
@@ -392,20 +392,20 @@ Error gradientweight_2d(MatRef<f64> img, f64 sigma_x, f64 sigma_y, f64 rolloff_f
     f64 gmin = Limits<f64>::infinity();
     f64 gmax = -Limits<f64>::infinity();
     for (usize i = 0; i < total; ++i) {
-        const f64 g = hypot(gx[i], gy[i]);
+        const f64 g = keel::hypot(gx[i], gy[i]);
         gmag[i] = g;
         if (g < gmin) gmin = g;
         if (g > gmax) gmax = g;
     }
-    const f64 gabs_min = min(abs(gmin), abs(gmax));
-    const f64 eps_g = nextafter(gabs_min, Limits<f64>::infinity()) - gabs_min;
+    const f64 gabs_min = min(keel::abs(gmin), keel::abs(gmax));
+    const f64 eps_g = keel::nextafter(gabs_min, Limits<f64>::infinity()) - gabs_min;
     const bool spread_ok = (gmax - gmin) > eps_g;
     const f64 slope = spread_ok ? (1.0 / (gmax - gmin)) : 0.0;
     const f64 inv_rolloff = 1.0 / rolloff_factor;
 
     for (usize i = 0; i < total; ++i) {
         f64 w = spread_ok ? (slope * (gmag[i] - gmin)) : 0.0;
-        w = pow(w, inv_rolloff);
+        w = keel::pow(w, inv_rolloff);
         w = (1.0 - w) / (1.0 + w);
         if (w < weight_cutoff) {
             w = 1e-3;
@@ -506,7 +506,7 @@ Error regionfill_2d(MatRef<f64> img, MatRef<u8> mask, MutMatRef<f64> out, Alloca
         rdotr += r[i] * r[i];
         bnorm += rhs[i] * rhs[i];
     }
-    const f64 bn = sqrt(bnorm);
+    const f64 bn = keel::sqrt(bnorm);
     const f64 tol = (bn > 0.0) ? ((1e-12 * bn) * (1e-12 * bn)) : 1e-24;
 
     const usize max_iter = nu * 4 + 200;

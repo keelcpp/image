@@ -29,13 +29,13 @@ void bilinear_interp_2d(ArrayRef<T> hd, usize hh, usize wh, usize m_out, usize n
     for (usize c = 0; c < n_out; ++c) {
         const f64 cx = (as<f64>(c) - as<f64>(n_out - 1) / 2.0) * dc_dst;
         const f64 sf_c = (cx + 1.0) / dc_src - 0.5;
-        const i64 c0 = max<i64>(0, as<i64>(floor(sf_c)));
+        const i64 c0 = max<i64>(0, as<i64>(keel::floor(sf_c)));
         const i64 c1 = min<i64>(as<i64>(wh) - 1, c0 + 1);
         const f64 ac = sf_c - as<f64>(c0);
         for (usize r = 0; r < m_out; ++r) {
             const f64 cy = (as<f64>(r) - as<f64>(m_out - 1) / 2.0) * dr_dst;
             const f64 sf_r = (cy + 1.0) / dr_src - 0.5;
-            const i64 r0 = max<i64>(0, as<i64>(floor(sf_r)));
+            const i64 r0 = max<i64>(0, as<i64>(keel::floor(sf_r)));
             const i64 r1 = min<i64>(as<i64>(hh) - 1, r0 + 1);
             const f64 ar = sf_r - as<f64>(r0);
             const T v00 = hd[as<usize>(c0) * hh + as<usize>(r0)];
@@ -55,7 +55,7 @@ T linear_interp_uniform(ArrayRef<f64> xs, ArrayRef<T> ys, f64 q) noexcept {
     if (q >= xs[xs.size() - 1]) return ys[ys.size() - 1];
     const f64 dx = xs[1] - xs[0];
     const f64 t = (q - xs[0]) / dx;
-    usize i = as<usize>(floor(t));
+    usize i = as<usize>(keel::floor(t));
     if (i + 1 >= xs.size()) i = xs.size() - 2;
     const f64 a = clamp(t - as<f64>(i), 0.0, 1.0);
     return (1.0 - a) * ys[i] + a * ys[i + 1];
@@ -149,9 +149,9 @@ Result<Kernel2D> ftrans2(ArrayRef<f64> b, MatRef<f64> t, Allocator* alloc) {
     }
     if (all_zero) return ErrorCode::InvalidArgument;
 
-    const f64 sqrt_eps = sqrt(Limits<f64>::kEpsilon);
+    const f64 sqrt_eps = keel::sqrt(Limits<f64>::kEpsilon);
     for (usize i = 0; i < len; ++i) {
-        if (!(abs(b[i] - b[len - 1 - i]) <= sqrt_eps)) return ErrorCode::InvalidArgument;
+        if (!(keel::abs(b[i] - b[len - 1 - i]) <= sqrt_eps)) return ErrorCode::InvalidArgument;
     }
 
     ArenaTemp scratch = keel::get_scratch(alloc);
@@ -282,9 +282,9 @@ Error fwind1(MatRef<f64> hd, ArrayRef<f64> win1, ArrayRef<f64> win2, MutMatRef<f
 
     Array<f64> w_mat(m_out * n_out, 0.0, sa);
     if (win2.empty()) {
-        const f64 sqrt_eps = sqrt(Limits<f64>::kEpsilon);
+        const f64 sqrt_eps = keel::sqrt(Limits<f64>::kEpsilon);
         for (usize i = 0; i < n; ++i) {
-            if (!is_finite(win1[i]) || !(abs(win1[i] - win1[n - 1 - i]) <= sqrt_eps)) {
+            if (!is_finite(win1[i]) || !(keel::abs(win1[i] - win1[n - 1 - i]) <= sqrt_eps)) {
                 return Error{ErrorCode::InvalidArgument, 0};
             }
         }
@@ -294,7 +294,7 @@ Error fwind1(MatRef<f64> hd, ArrayRef<f64> win1, ArrayRef<f64> win2, MutMatRef<f
         }
         for (usize c = 0; c < n; ++c) {
             for (usize r = 0; r < n; ++r) {
-                const f64 rr = sqrt(t[c] * t[c] + t[r] * t[r]);
+                const f64 rr = keel::sqrt(t[c] * t[c] + t[r] * t[r]);
                 w_mat[c * n + r] =
                     (rr < t[0] || rr > t[n - 1]) ? 0.0 : linear_interp_uniform<f64>(t.as_ref(), win1, rr);
             }
@@ -343,7 +343,7 @@ Error fwind1(MatRef<c64> hd, ArrayRef<c64> win1, ArrayRef<c64> win2, MutMatRef<c
 
     Array<c64> w_mat(m_out * n_out, c64(0.0, 0.0), sa);
     if (win2.empty()) {
-        const f64 sqrt_eps = sqrt(Limits<f64>::kEpsilon);
+        const f64 sqrt_eps = keel::sqrt(Limits<f64>::kEpsilon);
         for (usize i = 0; i < n; ++i) {
             if (!is_finite(win1[i].real()) || !is_finite(win1[i].imag()) ||
                 !(abs(win1[i] - win1[n - 1 - i]) <= sqrt_eps)) {
@@ -356,7 +356,7 @@ Error fwind1(MatRef<c64> hd, ArrayRef<c64> win1, ArrayRef<c64> win2, MutMatRef<c
         }
         for (usize c = 0; c < n; ++c) {
             for (usize r = 0; r < n; ++r) {
-                const f64 rr = sqrt(t[c] * t[c] + t[r] * t[r]);
+                const f64 rr = keel::sqrt(t[c] * t[c] + t[r] * t[r]);
                 w_mat[c * n + r] = (rr < t[0] || rr > t[n - 1])
                                        ? c64(0.0, 0.0)
                                        : linear_interp_uniform<c64>(t.as_ref(), win1, rr);

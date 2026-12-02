@@ -353,35 +353,35 @@ f64 bt_rgb2lin(f64 v, f64 alpha, f64 beta) noexcept {
     if (v < 4.5 * beta) {
         return v / 4.5;
     }
-    return pow((v + alpha - 1.0) / alpha, 1.0 / 0.45);
+    return keel::pow((v + alpha - 1.0) / alpha, 1.0 / 0.45);
 }
 
 f64 bt_lin2rgb(f64 v, f64 alpha, f64 beta) noexcept {
     if (v < beta) {
         return 4.5 * v;
     }
-    return alpha * pow(v, 0.45) - (alpha - 1.0);
+    return alpha * keel::pow(v, 0.45) - (alpha - 1.0);
 }
 
 f64 hlg_rgb2lin(f64 v) noexcept {
     constexpr f64 a = 0.17883277;
     constexpr f64 b = 1.0 - 4.0 * a;
-    const f64 c = 0.5 - a * log(4.0 * a);
+    const f64 c = 0.5 - a * keel::log(4.0 * a);
     if (v <= 0.5) {
         return (v * v) / 3.0;
     }
-    return (exp((v - c) / a) + b) / 12.0;
+    return (keel::exp((v - c) / a) + b) / 12.0;
 }
 
 f64 hlg_lin2rgb(f64 v) noexcept {
     if (!(v > 0.0)) return 0.0;
     constexpr f64 a = 0.17883277;
     constexpr f64 b = 1.0 - 4.0 * a;
-    const f64 c = 0.5 - a * log(4.0 * a);
+    const f64 c = 0.5 - a * keel::log(4.0 * a);
     if (v <= 1.0 / 12.0) {
-        return sqrt(3.0 * v);
+        return keel::sqrt(3.0 * v);
     }
-    return a * log(12.0 * v - b) + c;
+    return a * keel::log(12.0 * v - b) + c;
 }
 
 void mat3_inv(const f64 m[9], f64 inv[9]) noexcept {
@@ -420,7 +420,7 @@ u16 clamp_round_u16(f64 v) noexcept {
     if (!keel::is_finite(v)) {
         return (v > 0.0) ? u16{65535} : u16{0};
     }
-    const f64 r = round(v);
+    const f64 r = keel::round(v);
     if (r <= 0.0) return 0;
     if (r >= 65535.0) return 65535;
     return as<u16>(r);
@@ -603,9 +603,9 @@ Result<PlanarColormap> colormap_unique(ArrayRef<usize> idx_0based_in, ArrayRef<f
     qg.resize(m);
     qb.resize(m);
     for (usize k = 0; k < m; ++k) {
-        qr[k] = round(map_r[k] / kTol) * kTol;
-        qg[k] = round(map_g[k] / kTol) * kTol;
-        qb[k] = round(map_b[k] / kTol) * kTol;
+        qr[k] = keel::round(map_r[k] / kTol) * kTol;
+        qg[k] = keel::round(map_g[k] / kTol) * kTol;
+        qb[k] = keel::round(map_b[k] / kTol) * kTol;
     }
 
     Array<usize> ndx(a);
@@ -630,8 +630,8 @@ Result<PlanarColormap> colormap_unique(ArrayRef<usize> idx_0based_in, ArrayRef<f
     for (usize k = 0; k + 1 < m; ++k) {
         const usize x = ndx[k];
         const usize y = ndx[k + 1];
-        const bool same = (abs(qr[x] - qr[y]) < kTol) && (abs(qg[x] - qg[y]) < kTol)
-                       && (abs(qb[x] - qb[y]) < kTol);
+        const bool same = (keel::abs(qr[x] - qr[y]) < kTol) && (keel::abs(qg[x] - qg[y]) < kTol)
+                       && (keel::abs(qb[x] - qb[y]) < kTol);
         dup[k] = same ? u8{1} : u8{0};
     }
 
@@ -856,7 +856,7 @@ Result<PlanarColormap> greedy_graph_coloring_2d(MatRef<i32> labels, ArrayRef<f64
             const f64 dr = cr[i] - cr[last];
             const f64 dg = cg[i] - cg[last];
             const f64 db = cb[i] - cb[last];
-            dist_sum[i] = sqrt(dr * dr + dg * dg + db * db);
+            dist_sum[i] = keel::sqrt(dr * dr + dg * dg + db * db);
         }
     }
     for (usize k = 1; k < pal_k; ++k) {
@@ -881,7 +881,7 @@ Result<PlanarColormap> greedy_graph_coloring_2d(MatRef<i32> labels, ArrayRef<f64
                 const f64 dr = cr[i] - cr[bu];
                 const f64 dg = cg[i] - cg[bu];
                 const f64 db = cb[i] - cb[bu];
-                dist_sum[i] += sqrt(dr * dr + dg * dg + db * db);
+                dist_sum[i] += keel::sqrt(dr * dr + dg * dg + db * db);
             }
         }
     }

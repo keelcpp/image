@@ -179,7 +179,7 @@ Array<f64> gauss1d_kernel(f64 sigma, Allocator* alloc) {
     if (!(sigma > 0.0)) {
         sigma = 0.5;
     }
-    i32 half = as<i32>(ceil(2.0 * sigma));
+    i32 half = as<i32>(keel::ceil(2.0 * sigma));
     if (half < 1) {
         half = 1;
     }
@@ -188,7 +188,7 @@ Array<f64> gauss1d_kernel(f64 sigma, Allocator* alloc) {
     f64 sum = 0.0;
     const f64 inv2s2 = 0.5 / (sigma * sigma);
     for (i32 i = -half; i <= half; ++i) {
-        const f64 w = exp(-as<f64>(i * i) * inv2s2);
+        const f64 w = keel::exp(-as<f64>(i * i) * inv2s2);
         k[as<usize>(i + half)] = w;
         sum += w;
     }
@@ -309,7 +309,7 @@ Result<Kernel2D> fspecial_gaussian(i32 rows, i32 cols, f64 sigma, Allocator* all
         const f64 dx = as<f64>(c) - cx;
         for (i32 r = 0; r < rows; ++r) {
             const f64 dy = as<f64>(r) - cy;
-            const f64 v = exp(-(dx * dx + dy * dy) * inv2s2);
+            const f64 v = keel::exp(-(dx * dx + dy * dy) * inv2s2);
             out.data[as<usize>(c) * ru + as<usize>(r)] = v;
             sum += v;
         }
@@ -366,7 +366,7 @@ Result<Kernel2D> fspecial_log(i32 rows, i32 cols, f64 sigma, Allocator* alloc) {
         const f64 dx = as<f64>(c) - cx;
         for (i32 r = 0; r < rows; ++r) {
             const f64 dy = as<f64>(r) - cy;
-            const f64 e = exp(-(dx * dx + dy * dy) / (2.0 * s2));
+            const f64 e = keel::exp(-(dx * dx + dy * dy) / (2.0 * s2));
             g[as<usize>(c) * ru + as<usize>(r)] = e;
             gsum += e;
         }
@@ -423,7 +423,7 @@ Result<Kernel2D> fspecial_disk(f64 radius, Allocator* alloc) {
     if (!is_finite(radius) || !(radius > 0.0) || radius > 1e5) {
         return ErrorCode::InvalidArgument;
     }
-    const i32 crad = as<i32>(ceil(radius - 0.5));
+    const i32 crad = as<i32>(keel::ceil(radius - 0.5));
     const i32 side = 2 * crad + 1;
     const usize su = as<usize>(side);
     const f64 r2 = radius * radius;
@@ -439,25 +439,25 @@ Result<Kernel2D> fspecial_disk(f64 radius, Allocator* alloc) {
         for (i32 jj = 0; jj < side; ++jj) {
             const f64 y = as<f64>(-crad + ii);
             const f64 x = as<f64>(-crad + jj);
-            const f64 ax = abs(x);
-            const f64 ay = abs(y);
+            const f64 ax = keel::abs(x);
+            const f64 ay = keel::abs(y);
             const f64 maxxy = max(ax, ay);
             const f64 minxy = min(ax, ay);
             const f64 m1 = (r2 < sq(maxxy + 0.5) + sq(minxy - 0.5))
                                ? (minxy - 0.5)
-                               : sqrt(max(0.0, r2 - sq(maxxy + 0.5)));
+                               : keel::sqrt(max(0.0, r2 - sq(maxxy + 0.5)));
             const f64 m2 = (r2 > sq(maxxy - 0.5) + sq(minxy + 0.5))
                                ? (minxy + 0.5)
-                               : sqrt(max(0.0, r2 - sq(maxxy - 0.5)));
+                               : keel::sqrt(max(0.0, r2 - sq(maxxy - 0.5)));
             const bool mask =
                 ((r2 < sq(maxxy + 0.5) + sq(minxy + 0.5)) &&
                  (r2 > sq(maxxy - 0.5) + sq(minxy - 0.5))) ||
                 ((minxy == 0.0) && (maxxy - 0.5 < radius) && (maxxy + 0.5 >= radius));
             f64 s = 0.0;
             if (mask) {
-                const f64 a1 = asin(clamp1(m1 / radius));
-                const f64 a2 = asin(clamp1(m2 / radius));
-                s = r2 * (0.5 * (a2 - a1) + 0.25 * (sin(2.0 * a2) - sin(2.0 * a1))) -
+                const f64 a1 = keel::asin(clamp1(m1 / radius));
+                const f64 a2 = keel::asin(clamp1(m2 / radius));
+                s = r2 * (0.5 * (a2 - a1) + 0.25 * (keel::sin(2.0 * a2) - keel::sin(2.0 * a1))) -
                     (maxxy - 0.5) * (m2 - m1) + (m1 - minxy + 0.5);
             }
             if (sq(maxxy + 0.5) + sq(minxy + 0.5) < r2) {
@@ -472,11 +472,11 @@ Result<Kernel2D> fspecial_disk(f64 radius, Allocator* alloc) {
     };
     at(crad, crad) = min(kPi * r2, kPi * 0.5);
     if (crad > 0 && radius > as<f64>(crad) - 0.5 && r2 < sq(as<f64>(crad) - 0.5) + 0.25) {
-        const f64 mm = sqrt(max(0.0, r2 - sq(as<f64>(crad) - 0.5)));
+        const f64 mm = keel::sqrt(max(0.0, r2 - sq(as<f64>(crad) - 0.5)));
         const f64 mmn = mm / radius;
-        const f64 am = asin(clamp1(mmn));
+        const f64 am = keel::asin(clamp1(mmn));
         const f64 sg0 =
-            2.0 * (r2 * (0.5 * am + 0.25 * sin(2.0 * am)) - mm * (as<f64>(crad) - 0.5));
+            2.0 * (r2 * (0.5 * am + 0.25 * keel::sin(2.0 * am)) - mm * (as<f64>(crad) - 0.5));
         at(2 * crad, crad) = sg0;
         at(crad, 2 * crad) = sg0;
         at(crad, 0) = sg0;
@@ -508,17 +508,17 @@ Result<Kernel2D> fspecial_motion(f64 length, f64 theta_deg, Allocator* alloc) {
     constexpr f64 kLineWdt = 1.0;
     const f64 len = max(1.0, length);
     const f64 half = (len - 1.0) * 0.5;
-    f64 tmod = fmod(theta_deg, 180.0);
+    f64 tmod = keel::fmod(theta_deg, 180.0);
     if (tmod < 0.0) {
         tmod += 180.0;
     }
     const f64 phi = tmod / 180.0 * kPi;
-    const f64 cosphi = cos(phi);
-    const f64 sinphi = sin(phi);
+    const f64 cosphi = keel::cos(phi);
+    const f64 sinphi = keel::sin(phi);
     const f64 xsign = (cosphi > 0.0) ? 1.0 : (cosphi < 0.0 ? -1.0 : 0.0);
 
-    const i64 sx = as<i64>(trunc(half * cosphi + kLineWdt * xsign - len * kEps));
-    const i64 sy = as<i64>(trunc(half * sinphi + kLineWdt - len * kEps));
+    const i64 sx = as<i64>(keel::trunc(half * cosphi + kLineWdt * xsign - len * kEps));
+    const i64 sy = as<i64>(keel::trunc(half * sinphi + kLineWdt - len * kEps));
     const i32 ncol = as<i32>(abs(sx)) + 1;
     const i32 nrow = as<i32>(sy) + 1;
 
@@ -529,12 +529,12 @@ Result<Kernel2D> fspecial_motion(f64 length, f64 theta_deg, Allocator* alloc) {
             const f64 x = as<f64>(c) * xsign;
             const f64 y = as<f64>(r);
             f64 d = y * cosphi - x * sinphi;
-            const f64 rad = hypot(x, y);
-            if (rad >= half && abs(d) <= kLineWdt) {
-                const f64 x2 = (cosphi != 0.0) ? (half - abs((x + d * sinphi) / cosphi)) : 0.0;
-                d = sqrt(d * d + x2 * x2);
+            const f64 rad = keel::hypot(x, y);
+            if (rad >= half && keel::abs(d) <= kLineWdt) {
+                const f64 x2 = (cosphi != 0.0) ? (half - keel::abs((x + d * sinphi) / cosphi)) : 0.0;
+                d = keel::sqrt(d * d + x2 * x2);
             }
-            f64 w = kLineWdt + kEps - abs(d);
+            f64 w = kLineWdt + kEps - keel::abs(d);
             if (w < 0.0) {
                 w = 0.0;
             }
@@ -745,7 +745,7 @@ Error box_filter_2d_replicate(MatRef<u8> in, i32 filter_size, MutMatRef<u8> out,
                                      scratch.allocator()));
     for (usize i = 0; i < n; ++i) {
         const f64 v = clamp(out_f[i], 0.0, 255.0);
-        out_col_major[i] = as<u8>(round(v));
+        out_col_major[i] = as<u8>(keel::round(v));
     }
     return Error::ok();
 }
@@ -1082,7 +1082,7 @@ Error medfilt2(MatRef<u8> src, i32 rows, i32 cols, MutMatRef<u8> out, Allocator*
     KEEL_TRY(medfilt2(MatRef<f64>(src_f.as_ref(), height, width), rows, cols,
                       MutMatRef<f64>(out_f.as_mut_ref(), height, width), scratch.allocator()));
     for (usize i = 0; i < n; ++i) {
-        out_col_major[i] = as<u8>(round(clamp(out_f[i], 0.0, 255.0)));
+        out_col_major[i] = as<u8>(keel::round(clamp(out_f[i], 0.0, 255.0)));
     }
     return Error::ok();
 }
@@ -1163,7 +1163,7 @@ Error imsharpen_2d(MatRef<f64> img, f64 radius, f64 amount, f64 threshold, MutMa
     if (!(radius > 0.0)) {
         radius = 1.0;
     }
-    i32 fs = 2 * as<i32>(ceil(2.0 * radius)) + 1;
+    i32 fs = 2 * as<i32>(keel::ceil(2.0 * radius)) + 1;
     if (fs < 3) {
         fs = 3;
     }
@@ -1191,14 +1191,14 @@ Error imsharpen_2d(MatRef<f64> img, f64 radius, f64 amount, f64 threshold, MutMa
     for (usize i = 0; i < n; ++i) {
         const f64 v = img_col_major[i] - blurred[i];
         high[i] = v;
-        const f64 a = abs(v);
+        const f64 a = keel::abs(v);
         if (a > max_abs) {
             max_abs = a;
         }
     }
     const f64 thr_abs = threshold * max_abs;
     for (usize i = 0; i < n; ++i) {
-        const f64 hval = (abs(high[i]) < thr_abs) ? 0.0 : high[i];
+        const f64 hval = (keel::abs(high[i]) < thr_abs) ? 0.0 : high[i];
         out_col_major[i] = img_col_major[i] + amount * hval;
     }
     return Error::ok();
@@ -1217,7 +1217,7 @@ Error imbilatfilt_2d(MatRef<f64> img, f64 degree_of_smoothing, f64 spatial_sigma
         spatial_sigma = 1.0;
     }
 
-    const i32 half = max(1, as<i32>(ceil(2.0 * spatial_sigma)));
+    const i32 half = max(1, as<i32>(keel::ceil(2.0 * spatial_sigma)));
     const i32 win = 2 * half + 1;
     const f64 inv2ss = 0.5 / (spatial_sigma * spatial_sigma);
     const f64 inv2dos = 0.5 / degree_of_smoothing;
@@ -1227,7 +1227,7 @@ Error imbilatfilt_2d(MatRef<f64> img, f64 degree_of_smoothing, f64 spatial_sigma
     for (i32 di = -half; di <= half; ++di) {
         for (i32 dj = -half; dj <= half; ++dj) {
             sw[as<usize>(di + half) * as<usize>(win) + as<usize>(dj + half)] =
-                exp(-as<f64>(di * di + dj * dj) * inv2ss);
+                keel::exp(-as<f64>(di * di + dj * dj) * inv2ss);
         }
     }
 
@@ -1246,7 +1246,7 @@ Error imbilatfilt_2d(MatRef<f64> img, f64 degree_of_smoothing, f64 spatial_sigma
                     const i32 r = clamp(orow + di, 0, h - 1);
                     const f64 v = img_col_major[as<usize>(c) * height + as<usize>(r)];
                     const f64 di_v = v - ic;
-                    const f64 rw = exp(-(di_v * di_v) * inv2dos);
+                    const f64 rw = keel::exp(-(di_v * di_v) * inv2dos);
                     const f64 wt =
                         sw[as<usize>(di + half) * as<usize>(win) + as<usize>(dj + half)] * rw;
                     sum_w += wt;
@@ -1320,7 +1320,7 @@ Error stdfilt_2d(MatRef<f64> img, MatRef<u8> domain, MutMatRef<f64> out, Allocat
                 if (var < 0.0) {
                     var = 0.0;
                 }
-                out_col_major[as<usize>(c) * height + as<usize>(r)] = sqrt(var);
+                out_col_major[as<usize>(c) * height + as<usize>(r)] = keel::sqrt(var);
             }
         }
         return Error::ok();
@@ -1349,7 +1349,7 @@ Error stdfilt_2d(MatRef<f64> img, MatRef<u8> domain, MutMatRef<f64> out, Allocat
                 v += d * d;
             }
             out_col_major[as<usize>(c) * height + as<usize>(r)] =
-                (m > 1) ? sqrt(v / as<f64>(m - 1)) : 0.0;
+                (m > 1) ? keel::sqrt(v / as<f64>(m - 1)) : 0.0;
         }
     }
     return Error::ok();
@@ -1470,7 +1470,7 @@ Error entropyfilt_2d(MatRef<u8> img, i32 nbins, MatRef<u8> domain, MutMatRef<f64
                     continue;
                 }
                 const f64 p = as<f64>(hist[b]) / total;
-                h_bits -= p * log2(p);
+                h_bits -= p * keel::log2(p);
             }
             out_col_major[as<usize>(c) * height + as<usize>(r)] = h_bits;
         }
@@ -1880,13 +1880,13 @@ Error freqz2_2d(MatRef<f64> h, MutMatRef<c64> out_h, MutArrayRef<f64> out_f1,
     for (usize i = 0; i < m; ++i) {
         for (usize p = 0; p < h_rows; ++p) {
             const f64 a = kPi * out_f1[i] * (as<f64>(p) - cp);
-            phase_p_i[p + i * h_rows] = c64(cos(a), sin(a));
+            phase_p_i[p + i * h_rows] = c64(keel::cos(a), keel::sin(a));
         }
     }
     for (usize j = 0; j < n; ++j) {
         for (usize q = 0; q < h_cols; ++q) {
             const f64 a = kPi * out_f2[j] * (as<f64>(q) - cq);
-            phase_q_j[q + j * h_cols] = c64(cos(a), sin(a));
+            phase_q_j[q + j * h_cols] = c64(keel::cos(a), keel::sin(a));
         }
     }
 
@@ -1937,7 +1937,7 @@ Error imdiffusefilt_2d(MatRef<f64> img_mat, ArrayRef<f64> grad_thresh_per_iter, 
     auto conductance = [exponential_cond](f64 diff, f64 k_val) noexcept -> f64 {
         const f64 r = diff / k_val;
         if (exponential_cond) {
-            return exp(-(r * r));
+            return keel::exp(-(r * r));
         }
         return 1.0 / (1.0 + r * r);
     };
@@ -2004,14 +2004,14 @@ Error imgaborfilt_2d(MatRef<f64> img, f64 wavelength, f64 orientation_deg, f64 s
         return Error{ErrorCode::InvalidArgument, 0};
     }
 
-    const f64 ratio = (sfb > 60.0) ? 1.0 : ((pow(2.0, sfb) + 1.0) / (pow(2.0, sfb) - 1.0));
-    const f64 sigma_x = wavelength / kPi * sqrt(log(2.0) * 0.5) * ratio;
+    const f64 ratio = (sfb > 60.0) ? 1.0 : ((keel::pow(2.0, sfb) + 1.0) / (keel::pow(2.0, sfb) - 1.0));
+    const f64 sigma_x = wavelength / kPi * keel::sqrt(keel::log(2.0) * 0.5) * ratio;
     const f64 sigma_y = sigma_x / aspect;
     if (!is_finite(sigma_x) || !is_finite(sigma_y) || sigma_x > 1e5 || sigma_y > 1e5) {
         return Error{ErrorCode::InvalidArgument, 0};
     }
-    const i32 rx = as<i32>(ceil(7.0 * sigma_x));
-    const i32 ry = as<i32>(ceil(7.0 * sigma_y));
+    const i32 rx = as<i32>(keel::ceil(7.0 * sigma_x));
+    const i32 ry = as<i32>(keel::ceil(7.0 * sigma_y));
     const i32 r = max(rx, ry);
     const usize ru = as<usize>(r);
     const usize mp = height + 2 * ru;
@@ -2057,8 +2057,8 @@ Error imgaborfilt_2d(MatRef<f64> img, f64 wavelength, f64 orientation_deg, f64 s
     build_freq(mp, v);
 
     const f64 theta_rad = orientation_deg * kPi / 180.0;
-    const f64 cos_t = cos(theta_rad);
-    const f64 sin_t = sin(theta_rad);
+    const f64 cos_t = keel::cos(theta_rad);
+    const f64 sin_t = keel::sin(theta_rad);
     const f64 sigma_u = 1.0 / (2.0 * kPi * sigma_x);
     const f64 sigma_v = 1.0 / (2.0 * kPi * sigma_y);
     const f64 freq = 1.0 / wavelength;
@@ -2073,7 +2073,7 @@ Error imgaborfilt_2d(MatRef<f64> img, f64 wavelength, f64 orientation_deg, f64 s
             const f64 vpr = uc * sin_t + vc * cos_t;
             const f64 e = -0.5 * ((upr - freq) * (upr - freq) / (sigma_u * sigma_u) +
                                   vpr * vpr / (sigma_v * sigma_v));
-            h_mask[c * mp + r2] = a_const * exp(e);
+            h_mask[c * mp + r2] = a_const * keel::exp(e);
         }
     }
 
@@ -2098,8 +2098,8 @@ Error imgaborfilt_2d(MatRef<f64> img, f64 wavelength, f64 orientation_deg, f64 s
         for (usize rr = 0; rr < height; ++rr) {
             const c64 z = buf0[(c + ru) * mp + (rr + ru)];
             const usize dst = c * height + rr;
-            out_mag_col_major[dst] = hypot(z.real(), z.imag());
-            out_phase_col_major[dst] = atan2(z.imag(), z.real());
+            out_mag_col_major[dst] = keel::hypot(z.real(), z.imag());
+            out_phase_col_major[dst] = keel::atan2(z.imag(), z.real());
         }
     }
     return Error::ok();
@@ -2134,7 +2134,7 @@ f64 immerkaer_dos_2d(MatRef<f64> img) noexcept {
                          as<f32>(img_col_major[as<usize>(ic) * height + as<usize>(ir)]);
                 }
             }
-            sum_abs += abs(s);
+            sum_abs += keel::abs(s);
         }
     }
     const f32 dos =
@@ -2199,7 +2199,7 @@ Result<f64> imnlmfilt_2d(MatRef<f64> img, f64 dos, i32 swsize, i32 cwsize, MutMa
                         }
                     }
                     d2 *= inv_cwsq;
-                    const f64 wt = exp(-d2 * inv_h2);
+                    const f64 wt = keel::exp(-d2 * inv_h2);
                     sum_w += wt;
                     sum_wi += wt * padded[qc * mp + qr];
                     if (wt > max_w) {

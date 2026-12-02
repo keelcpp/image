@@ -16,29 +16,29 @@ inline f64 k_box(f64 x) noexcept {
 }
 
 inline f64 k_triangle(f64 x) noexcept {
-    const f64 ax = abs(x);
+    const f64 ax = keel::abs(x);
     return (ax < 1.0) ? (1.0 - ax) : 0.0;
 }
 
 inline f64 k_cubic(f64 x) noexcept {
-    const f64 a = abs(x);
+    const f64 a = keel::abs(x);
     if (a < 1.0) return (1.5 * a - 2.5) * a * a + 1.0;
     if (a < 2.0) return ((-0.5 * a + 2.5) * a - 4.0) * a + 2.0;
     return 0.0;
 }
 
 inline f64 sinc_pi(f64 x) noexcept {
-    if (abs(x) < 1e-12) return 1.0;
+    if (keel::abs(x) < 1e-12) return 1.0;
     const f64 px = kPi * x;
-    return sin(px) / px;
+    return keel::sin(px) / px;
 }
 
 inline f64 k_lanczos2(f64 x) noexcept {
-    return (abs(x) < 2.0) ? (sinc_pi(x) * sinc_pi(x / 2.0)) : 0.0;
+    return (keel::abs(x) < 2.0) ? (sinc_pi(x) * sinc_pi(x / 2.0)) : 0.0;
 }
 
 inline f64 k_lanczos3(f64 x) noexcept {
-    return (abs(x) < 3.0) ? (sinc_pi(x) * sinc_pi(x / 3.0)) : 0.0;
+    return (keel::abs(x) < 3.0) ? (sinc_pi(x) * sinc_pi(x / 3.0)) : 0.0;
 }
 
 inline void resolve_kernel(ResizeKernel k, KernelFn& fn, f64& width) noexcept {
@@ -97,7 +97,7 @@ ContribTable build_contrib_table(usize out_len, f64 scale, KernelFn fn, f64 kw, 
         scl = scale;
         kw = kw / scale;
     }
-    const usize p = as<usize>(ceil(kw)) + 2;
+    const usize p = as<usize>(keel::ceil(kw)) + 2;
     ContribTable tbl(alloc);
     tbl.taps = p;
     tbl.first_idx.resize(out_len, i32{0});
@@ -105,7 +105,7 @@ ContribTable build_contrib_table(usize out_len, f64 scale, KernelFn fn, f64 kw, 
 
     for (usize o = 0; o < out_len; ++o) {
         const f64 u = (as<f64>(o) + 1.0) / scale + 0.5 * (1.0 - 1.0 / scale);
-        const i32 left = as<i32>(floor(u - kw / 2.0));
+        const i32 left = as<i32>(keel::floor(u - kw / 2.0));
         tbl.first_idx[o] = left - 1;
         f64 sum = 0.0;
         f64* wrow = tbl.weights.data() + o * p;
@@ -129,8 +129,8 @@ inline f64 sample_zero_oob(ArrayRef<f64> img, usize h, usize w, usize plane_off,
 
 inline f64 sample_bilinear(ArrayRef<f64> img, usize h, usize w, usize plane_off, f64 y,
                            f64 x) noexcept {
-    const i32 y0 = as<i32>(floor(y));
-    const i32 x0 = as<i32>(floor(x));
+    const i32 y0 = as<i32>(keel::floor(y));
+    const i32 x0 = as<i32>(keel::floor(x));
     const f64 dy = y - as<f64>(y0);
     const f64 dx = x - as<f64>(x0);
     const f64 v00 = sample_zero_oob(img, h, w, plane_off, y0, x0);
@@ -143,7 +143,7 @@ inline f64 sample_bilinear(ArrayRef<f64> img, usize h, usize w, usize plane_off,
 
 // IEEE-754 round-half-to-even (matches std::nearbyint under default rounding).
 inline i32 round_half_to_even_i32(f64 x) noexcept {
-    const f64 f = floor(x);
+    const f64 f = keel::floor(x);
     const f64 frac = x - f;
     if (frac < 0.5) return as<i32>(f);
     if (frac > 0.5) return as<i32>(f + 1.0);
@@ -152,8 +152,8 @@ inline i32 round_half_to_even_i32(f64 x) noexcept {
 }
 
 inline f64 snap_near_int(f64 v) noexcept {
-    const f64 r = round(v);
-    return (abs(v - r) < 1e-9) ? r : v;
+    const f64 r = keel::round(v);
+    return (keel::abs(v - r) < 1e-9) ? r : v;
 }
 
 } // namespace
@@ -198,12 +198,12 @@ Error resize_2d(VolRef<f64> in, const Resize2DOptions& opts, MutVolRef<f64> out,
             const usize out_off = c * out_h * out_w;
             for (usize yo = 0; yo < out_h; ++yo) {
                 const f64 ys = (as<f64>(yo) + 0.5) * sy - 0.5;
-                i32 yi = as<i32>(floor(ys + 0.5));
+                i32 yi = as<i32>(keel::floor(ys + 0.5));
                 if (yi < 0) yi = 0;
                 if (yi >= ih) yi = ih - 1;
                 for (usize xo = 0; xo < out_w; ++xo) {
                     const f64 xs = (as<f64>(xo) + 0.5) * sx - 0.5;
-                    i32 xi = as<i32>(floor(xs + 0.5));
+                    i32 xi = as<i32>(keel::floor(xs + 0.5));
                     if (xi < 0) xi = 0;
                     if (xi >= iw) xi = iw - 1;
                     out_col_major[out_off + xo * out_h + yo] =
@@ -297,13 +297,13 @@ Error resize_3d(VolRef<f64> in, const Resize3DOptions& opts, MutVolRef<f64> out,
         };
         for (usize z = 0; z < out_d; ++z) {
             const f64 uz = u_coord(as<f64>(z) + 1.0, scale_z);
-            const i32 zi = mirror_idx(as<i32>(floor(uz + 0.5)) - 1, id);
+            const i32 zi = mirror_idx(as<i32>(keel::floor(uz + 0.5)) - 1, id);
             for (usize x = 0; x < out_c; ++x) {
                 const f64 ux = u_coord(as<f64>(x) + 1.0, scale_x);
-                const i32 xi = mirror_idx(as<i32>(floor(ux + 0.5)) - 1, ic);
+                const i32 xi = mirror_idx(as<i32>(keel::floor(ux + 0.5)) - 1, ic);
                 for (usize y = 0; y < out_r; ++y) {
                     const f64 uy = u_coord(as<f64>(y) + 1.0, scale_y);
-                    const i32 yi = mirror_idx(as<i32>(floor(uy + 0.5)) - 1, ir);
+                    const i32 yi = mirror_idx(as<i32>(keel::floor(uy + 0.5)) - 1, ir);
                     out_col_major[y + x * out_r + z * out_r * out_c] =
                         src[as<usize>(yi) + as<usize>(xi) * in_r +
                             as<usize>(zi) * in_r * in_c];
@@ -373,10 +373,10 @@ ImageDims2D rotate_2d_dims(usize in_h, usize in_w, f64 angle_deg, bool crop) noe
     if (!is_finite(angle_deg)) {
         return ImageDims2D{in_h, in_w};
     }
-    f64 a = fmod(angle_deg, 360.0);
+    f64 a = keel::fmod(angle_deg, 360.0);
     if (a < 0.0) a += 360.0;
-    const i64 kk = as<i64>(round(a / 90.0));
-    if (abs(a - as<f64>(kk) * 90.0) < 1e-9) {
+    const i64 kk = as<i64>(keel::round(a / 90.0));
+    if (keel::abs(a - as<f64>(kk) * 90.0) < 1e-9) {
         const i32 k = as<i32>(((kk % 4) + 4) % 4);
         const usize hl = (k % 2 == 0) ? in_h : in_w;
         const usize wl = (k % 2 == 0) ? in_w : in_h;
@@ -386,21 +386,21 @@ ImageDims2D rotate_2d_dims(usize in_h, usize in_w, f64 angle_deg, bool crop) noe
         return ImageDims2D{in_h, in_w};
     }
     const f64 rad = angle_deg * (kPi / 180.0);
-    const f64 co = cos(rad);
-    const f64 si = sin(rad);
+    const f64 co = keel::cos(rad);
+    const f64 si = keel::sin(rad);
     const f64 hd = as<f64>(in_h);
     const f64 wd = as<f64>(in_w);
-    const f64 raw_h = abs(hd * co) + abs(wd * si);
-    const f64 raw_w = abs(wd * co) + abs(hd * si);
-    usize out_h = as<usize>(ceil(snap_near_int(raw_h)));
-    usize out_w = as<usize>(ceil(snap_near_int(raw_w)));
+    const f64 raw_h = keel::abs(hd * co) + keel::abs(wd * si);
+    const f64 raw_w = keel::abs(wd * co) + keel::abs(hd * si);
+    usize out_h = as<usize>(keel::ceil(snap_near_int(raw_h)));
+    usize out_w = as<usize>(keel::ceil(snap_near_int(raw_w)));
     if (out_h < 1) out_h = 1;
     if (out_w < 1) out_w = 1;
     return ImageDims2D{out_h, out_w};
 }
 
 inline f64 keys_cubic_weight(f64 t) noexcept {
-    const f64 x = abs(t);
+    const f64 x = keel::abs(t);
     if (x <= 1.0) return (1.5 * x - 2.5) * x * x + 1.0;
     if (x < 2.0) return ((-0.5 * x + 2.5) * x - 4.0) * x + 2.0;
     return 0.0;
@@ -408,8 +408,8 @@ inline f64 keys_cubic_weight(f64 t) noexcept {
 
 inline f64 sample_bicubic(ArrayRef<f64> in, usize in_h, usize in_w, usize in_off, f64 ys,
                           f64 xs) noexcept {
-    const i64 ix = as<i64>(floor(xs));
-    const i64 iy = as<i64>(floor(ys));
+    const i64 ix = as<i64>(keel::floor(xs));
+    const i64 iy = as<i64>(keel::floor(ys));
     const i64 ih = as<i64>(in_h);
     const i64 iw = as<i64>(in_w);
     if (ix + 2 < 0 || ix - 1 >= iw || iy + 2 < 0 || iy - 1 >= ih) {
@@ -452,18 +452,18 @@ Error rotate_2d(VolRef<f64> in, f64 angle_deg, RotateInterp interp, bool crop,
     const ArrayRef<f64> in_col_major(in.data(), in.size());
     MutArrayRef<f64> out_col_major(out.data(), out.size());
 
-    f64 a = fmod(angle_deg, 360.0);
+    f64 a = keel::fmod(angle_deg, 360.0);
     if (a < 0.0) a += 360.0;
-    const i64 kk = as<i64>(round(a / 90.0));
-    if (abs(a - as<f64>(kk) * 90.0) < 1e-9) {
+    const i64 kk = as<i64>(keel::round(a / 90.0));
+    if (keel::abs(a - as<f64>(kk) * 90.0) < 1e-9) {
         const i32 k = as<i32>(((kk % 4) + 4) % 4);
         const usize hl = (k % 2 == 0) ? in_h : in_w;
         const usize wl = (k % 2 == 0) ? in_w : in_h;
         i64 row_off = 0;
         i64 col_off = 0;
         if (crop) {
-            row_off = as<i64>(floor((as<f64>(hl) - as<f64>(in_h)) / 2.0));
-            col_off = as<i64>(floor((as<f64>(wl) - as<f64>(in_w)) / 2.0));
+            row_off = as<i64>(keel::floor((as<f64>(hl) - as<f64>(in_h)) / 2.0));
+            col_off = as<i64>(keel::floor((as<f64>(wl) - as<f64>(in_w)) / 2.0));
             if (k == 3 && ((as<i64>(hl) - as<i64>(in_h)) & i64{1})) {
                 row_off += 1;
             }
@@ -498,8 +498,8 @@ Error rotate_2d(VolRef<f64> in, f64 angle_deg, RotateInterp interp, bool crop,
     }
 
     const f64 rad = angle_deg * (kPi / 180.0);
-    const f64 co = cos(rad);
-    const f64 si = sin(rad);
+    const f64 co = keel::cos(rad);
+    const f64 si = keel::sin(rad);
     const f64 cy_out = (as<f64>(out_h) - 1.0) / 2.0;
     const f64 cx_out = (as<f64>(out_w) - 1.0) / 2.0;
     const f64 cy_in = (as<f64>(in_h) - 1.0) / 2.0;

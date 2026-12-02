@@ -230,7 +230,7 @@ void finalize_region_props_row(RegionProps2D& p, f64 sum_x, f64 sum_y,
     }
     p.centroid_x = sum_x / n;
     p.centroid_y = sum_y / n;
-    p.equiv_diameter = sqrt(4.0 * n / kPi);
+    p.equiv_diameter = keel::sqrt(4.0 * n / kPi);
     const f64 bw_box = as<f64>(p.max_col - p.min_col + 1);
     const f64 bh_box = as<f64>(p.max_row - p.min_row + 1);
     const f64 bba = bw_box * bh_box;
@@ -243,15 +243,15 @@ void finalize_region_props_row(RegionProps2D& p, f64 sum_x, f64 sum_y,
     const f64 uxx = sxx / n - xbar * xbar + 1.0 / 12.0;
     const f64 uyy = syy / n - ybar * ybar + 1.0 / 12.0;
     const f64 uxy = sxy / n - xbar * ybar;
-    const f64 common = sqrt((uxx - uyy) * (uxx - uyy) + 4.0 * uxy * uxy);
-    p.major_axis_length = 2.0 * sqrt(2.0) * sqrt(uxx + uyy + common);
+    const f64 common = keel::sqrt((uxx - uyy) * (uxx - uyy) + 4.0 * uxy * uxy);
+    p.major_axis_length = 2.0 * keel::sqrt(2.0) * keel::sqrt(uxx + uyy + common);
     const f64 minor_arg = max(0.0, uxx + uyy - common);
-    p.minor_axis_length = 2.0 * sqrt(2.0) * sqrt(minor_arg);
+    p.minor_axis_length = 2.0 * keel::sqrt(2.0) * keel::sqrt(minor_arg);
     if (p.major_axis_length > 0.0) {
         const f64 aa = p.major_axis_length / 2.0;
         const f64 bb = p.minor_axis_length / 2.0;
         const f64 d = aa * aa - bb * bb;
-        p.eccentricity = 2.0 * sqrt(d > 0.0 ? d : 0.0) / p.major_axis_length;
+        p.eccentricity = 2.0 * keel::sqrt(d > 0.0 ? d : 0.0) / p.major_axis_length;
     }
     if (uxy == 0.0) {
         p.orientation_deg = (uyy > uxx) ? 90.0 : 0.0;
@@ -260,13 +260,13 @@ void finalize_region_props_row(RegionProps2D& p, f64 sum_x, f64 sum_y,
         f64 num = 0.0;
         f64 den = 0.0;
         if (uyy > uxx) {
-            num = uyy - uxx + sqrt((uyy - uxx) * (uyy - uxx) + 4.0 * uxy_m * uxy_m);
+            num = uyy - uxx + keel::sqrt((uyy - uxx) * (uyy - uxx) + 4.0 * uxy_m * uxy_m);
             den = 2.0 * uxy_m;
         } else {
             num = 2.0 * uxy_m;
-            den = uxx - uyy + sqrt((uxx - uyy) * (uxx - uyy) + 4.0 * uxy_m * uxy_m);
+            den = uxx - uyy + keel::sqrt((uxx - uyy) * (uxx - uyy) + 4.0 * uxy_m * uxy_m);
         }
-        p.orientation_deg = (180.0 / kPi) * atan(num / den);
+        p.orientation_deg = (180.0 / kPi) * keel::atan(num / den);
     }
 }
 
@@ -318,7 +318,7 @@ f64 convex_hull_area(Array<Point2D>& pts, Allocator* a) {
         const Point2D& q = hull[(i + 1) % m];
         s += p.x * q.y - q.x * p.y;
     }
-    return 0.5 * abs(s);
+    return 0.5 * keel::abs(s);
 }
 
 struct CompAxis {
@@ -356,22 +356,22 @@ CompAxis compute_comp_axis(ArrayRef<i32> rs, ArrayRef<i32> cs) noexcept {
     const f64 b = m02 / as<f64>(n) + 1.0 / 12.0;
     const f64 cc = m11 / as<f64>(n);
     const f64 diff_sq = (a - b) * (a - b);
-    const f64 sqrt_d = sqrt(diff_sq + 4.0 * cc * cc);
+    const f64 sqrt_d = keel::sqrt(diff_sq + 4.0 * cc * cc);
     const f64 lam1 = 0.5 * (a + b + sqrt_d);
     f64 lam2 = 0.5 * (a + b - sqrt_d);
     if (lam2 < 0.0) {
         lam2 = 0.0;
     }
-    out.major = 4.0 * sqrt(lam1);
-    out.minor = 4.0 * sqrt(lam2);
-    out.eccentricity = (lam1 == 0.0) ? 0.0 : sqrt(1.0 - lam2 / lam1);
+    out.major = 4.0 * keel::sqrt(lam1);
+    out.minor = 4.0 * keel::sqrt(lam2);
+    out.eccentricity = (lam1 == 0.0) ? 0.0 : keel::sqrt(1.0 - lam2 / lam1);
     f64 orient_rad = 0.0;
     if (cc == 0.0 && a == b) {
         orient_rad = 0.0;
     } else if (cc == 0.0) {
         orient_rad = (a < b) ? (kPi / 2.0) : 0.0;
     } else {
-        orient_rad = -0.5 * atan2(2.0 * cc, a - b);
+        orient_rad = -0.5 * keel::atan2(2.0 * cc, a - b);
     }
     while (orient_rad > kPi / 2.0) {
         orient_rad -= kPi;
@@ -1021,7 +1021,7 @@ Error bwdist_euclidean_2d(MatRef<u8> bw, MutMatRef<f64> out_dist, Allocator* all
                             MutArrayRef<f64>(zbuf.data(), width + usize{1}));
             for (usize c = 0; c < width; ++c) {
                 const f64 sq = row_out[c];
-                row_out[c] = is_inf(sq) ? inf : sqrt(sq);
+                row_out[c] = is_inf(sq) ? inf : keel::sqrt(sq);
             }
         }
         for (usize c0 = 0; c0 < width; c0 += kTile) {
@@ -1531,7 +1531,7 @@ Error region_component_attrs(ArrayRef<i32> pixel_rows, ArrayRef<i32> pixel_cols,
                 val = as<f64>(n);
                 break;
             case RegionAttr::EquivDiameter:
-                val = 2.0 * sqrt(as<f64>(n) / kPi);
+                val = 2.0 * keel::sqrt(as<f64>(n) / kPi);
                 break;
             case RegionAttr::Extent: {
                 const i32 bw = cmax - cmin + 1;
@@ -1644,18 +1644,18 @@ Result<ChainCodeResult> freeman_chain_code(ArrayRef<f64> rows, ArrayRef<f64> col
         const usize next = (k + 1 < n) ? (k + 1) : 0;
         const f64 df_r = rows[next] - rows[k];
         const f64 df_c = cols[next] - cols[k];
-        if (!is_finite(df_r) || !is_finite(df_c) || abs(df_r) > 1.5 || abs(df_c) > 1.5) {
+        if (!is_finite(df_r) || !is_finite(df_c) || keel::abs(df_r) > 1.5 || keel::abs(df_c) > 1.5) {
             out.fcc[k] = kNaN;
             continue;
         }
-        const i32 dr = as<i32>(round(df_r));
-        const i32 dc = as<i32>(round(df_c));
+        const i32 dr = as<i32>(keel::round(df_r));
+        const i32 dc = as<i32>(keel::round(df_c));
         out.fcc[k] = dir_code(dr, dc);
     }
     for (usize k = 0; k < n_codes; ++k) {
         const f64 ca = out.fcc[k];
         const f64 cb = out.fcc[(k + 1) % n_codes];
-        f64 m = fmod(cb - ca, 8.0);
+        f64 m = keel::fmod(cb - ca, 8.0);
         if (m < 0.0) {
             m += 8.0;
         }

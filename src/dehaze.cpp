@@ -91,8 +91,8 @@ Rect quadtree_decomp(ArrayRef<f32> dark, usize h, Rect q, i32 num_levels) noexce
     };
     for (i32 lvl = 0; lvl < num_levels; ++lvl) {
         if (q.r0 >= q.r1 || q.c0 >= q.c1) break;
-        const i64 rmid = as<i64>(round((as<f64>(q.r0) + as<f64>(q.r1)) / 2.0));
-        const i64 cmid = as<i64>(round((as<f64>(q.c0) + as<f64>(q.c1)) / 2.0));
+        const i64 rmid = as<i64>(keel::round((as<f64>(q.r0) + as<f64>(q.r1)) / 2.0));
+        const i64 cmid = as<i64>(keel::round((as<f64>(q.c0) + as<f64>(q.c1)) / 2.0));
         const Rect q1{q.r0, q.c0, as<usize>(rmid), as<usize>(cmid)};
         const Rect q2{q.r0, as<usize>(cmid + 1), as<usize>(rmid), q.c1};
         const Rect q3{as<usize>(rmid + 1), q.c0, q.r1, as<usize>(cmid)};
@@ -112,7 +112,7 @@ void simpledcp_atm_light(ArrayRef<f32> img, usize h, usize w, usize channels, f3
     const usize npix = h * w;
     Rect q{0, 0, h - 1, w - 1};
     if (h >= 64 && w >= 64) {
-        const i32 win_size = as<i32>(ceil(as<f64>(min(h, w)) / 400.0 * 15.0));
+        const i32 win_size = as<i32>(keel::ceil(as<f64>(min(h, w)) / 400.0 * 15.0));
         Array<f32> dark(npix, 0.0f, alloc);
         Array<f32> eroded(npix, 0.0f, alloc);
         min_across_planes(img, npix, channels, dark.as_mut_ref());
@@ -127,7 +127,7 @@ void simpledcp_atm_light(ArrayRef<f32> img, usize h, usize w, usize channels, f3
             f64 s = 0.0;
             for (usize p = 0; p < channels; ++p) {
                 const f64 v = as<f64>(img[p * npix + c * h + r]);
-                s += abs(1.0 - v);
+                s += keel::abs(1.0 - v);
             }
             if (s < best_dist) {
                 best_dist = s;
@@ -216,7 +216,7 @@ void stretchlim_plane_f32(ArrayRef<f32> plane, f64 low_tol, f64 high_tol, f64& l
     Array<usize> hist(as<usize>(kBins), usize{0}, alloc);
     const usize n = plane.size();
     for (usize i = 0; i < n; ++i) {
-        i32 bin = as<i32>(round(as<f64>(plane[i]) * as<f64>(kBins - 1)));
+        i32 bin = as<i32>(keel::round(as<f64>(plane[i]) * as<f64>(kBins - 1)));
         if (bin < 0) bin = 0;
         if (bin >= kBins) bin = kBins - 1;
         hist[as<usize>(bin)]++;
@@ -473,7 +473,7 @@ Error dehaze(VolRef<f32> in_planar, const DehazeOptionsF32& opts, MutVolRef<f32>
         for (usize p = 0; p < channels; ++p) atm[p] = opts.atm_override[p];
     }
 
-    i32 patch_size = as<i32>(ceil(as<f64>(min(height, width)) / 400.0 * 15.0));
+    i32 patch_size = as<i32>(keel::ceil(as<f64>(min(height, width)) / 400.0 * 15.0));
     if (patch_size < 1) patch_size = 1;
 
     Array<f32> tmap(npix, 0.0f, sa);
@@ -530,7 +530,7 @@ Error dehaze(VolRef<f32> in_planar, const DehazeOptionsF32& opts, MutVolRef<f32>
                 guide[i] = as<f64>(img[i]);
             }
         }
-        i32 radius = as<i32>(ceil(as<f64>(min(height, width)) / 50.0));
+        i32 radius = as<i32>(keel::ceil(as<f64>(min(height, width)) / 50.0));
         if (radius < 1) radius = 1;
         const i32 nhood = 2 * radius + 1;
         KEEL_TRY(guided_filter_gray(MatRef<f64>(t_in.as_ref(), height, width),

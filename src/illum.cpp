@@ -22,19 +22,19 @@ void jacobi_eigen_3x3(const Sym3& M, f64 evals[3], f64 evecs[9]) noexcept {
     };
     f64 V[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
     for (i32 sweep = 0; sweep < 50; ++sweep) {
-        const f64 off = abs(a[0][1]) + abs(a[0][2]) + abs(a[1][2]);
+        const f64 off = keel::abs(a[0][1]) + keel::abs(a[0][2]) + keel::abs(a[1][2]);
         if (off < 1e-30) break;
         for (i32 p = 0; p < 2; ++p) {
             for (i32 q = p + 1; q < 3; ++q) {
-                if (abs(a[p][q]) < 1e-30) continue;
+                if (keel::abs(a[p][q]) < 1e-30) continue;
                 const f64 theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
                 f64 t = 0.0;
-                if (abs(theta) > 1e150) {
+                if (keel::abs(theta) > 1e150) {
                     t = 1.0 / (2.0 * theta);
                 } else {
-                    t = (theta >= 0.0 ? 1.0 : -1.0) / (abs(theta) + sqrt(theta * theta + 1.0));
+                    t = (theta >= 0.0 ? 1.0 : -1.0) / (keel::abs(theta) + keel::sqrt(theta * theta + 1.0));
                 }
-                const f64 c = 1.0 / sqrt(t * t + 1.0);
+                const f64 c = 1.0 / keel::sqrt(t * t + 1.0);
                 const f64 s = t * c;
                 const f64 app = a[p][p];
                 const f64 aqq = a[q][q];
@@ -89,7 +89,7 @@ void collect_masked_channel(ArrayRef<f64> ch, ArrayRef<u8> mask, Array<f64>& out
 
 inline f64 wrap_hue_rad(f64 a, f64 b) noexcept {
     if (a == 0.0 && b == 0.0) return 0.0;
-    f64 h = atan2(b, a);
+    f64 h = keel::atan2(b, a);
     if (h < 0.0) h += kTau;
     return h;
 }
@@ -114,7 +114,7 @@ Result<Color3> illumwhite_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64>
         if (plane.empty()) return ErrorCode::InvalidArgument;
         keel::sort(plane);
         const usize m = plane.size();
-        usize k = as<usize>(floor(percentile * 0.01 * as<f64>(m)));
+        usize k = as<usize>(keel::floor(percentile * 0.01 * as<f64>(m)));
         if (k >= m) k = m - 1;
         res[c] = plane[m - k - 1];
     }
@@ -143,8 +143,8 @@ Result<Color3> illumgray_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> 
         if (plane.empty()) return ErrorCode::InvalidArgument;
         keel::sort(plane);
         const usize m = plane.size();
-        const usize k_lo = as<usize>(floor(p_lo * 0.01 * as<f64>(m)));
-        const usize k_hi = as<usize>(floor(p_hi * 0.01 * as<f64>(m)));
+        const usize k_lo = as<usize>(keel::floor(p_lo * 0.01 * as<f64>(m)));
+        const usize k_hi = as<usize>(keel::floor(p_hi * 0.01 * as<f64>(m)));
         if (k_lo + k_hi >= m) return ErrorCode::InvalidArgument;
 
         const usize lo = k_lo;
@@ -152,15 +152,15 @@ Result<Color3> illumgray_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> 
         f64 sum = 0.0;
         f64 comp = 0.0;
         for (usize k = lo; k < hi; ++k) {
-            const f64 av = abs(plane[k]);
-            const f64 term = (norm_exp == 1.0) ? av : pow(av, norm_exp);
+            const f64 av = keel::abs(plane[k]);
+            const f64 term = (norm_exp == 1.0) ? av : keel::pow(av, norm_exp);
             const f64 y = term - comp;
             const f64 t = sum + y;
             comp = (t - sum) - y;
             sum = t;
         }
         const f64 cnt = as<f64>(hi - lo);
-        res[c] = (norm_exp == 1.0) ? (sum / cnt) : (pow(sum, 1.0 / norm_exp) / cnt);
+        res[c] = (norm_exp == 1.0) ? (sum / cnt) : (keel::pow(sum, 1.0 / norm_exp) / cnt);
     }
     return Color3{res[0], res[1], res[2]};
 }
@@ -236,7 +236,7 @@ Result<Color3> illumpca_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b
             selected.push_back(rows[3 * row + 2]);
         }
     } else {
-        usize lo = as<usize>(floor(percentage * 0.01 * as<f64>(m)));
+        usize lo = as<usize>(keel::floor(percentage * 0.01 * as<f64>(m)));
         if (lo < 1) lo = 1;
         if (2 * lo > m) lo = m / 2;
         selected.reserve(6 * lo);
@@ -297,9 +297,9 @@ Result<Color3> illumpca_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b
     bool v_is_identity = true;
     for (i32 c = 0; c < 3; ++c) {
         i32 max_row = 0;
-        f64 max_abs = abs(evecs[0 + 3 * order[c]]);
+        f64 max_abs = keel::abs(evecs[0 + 3 * order[c]]);
         for (i32 row = 1; row < 3; ++row) {
-            const f64 v = abs(evecs[row + 3 * order[c]]);
+            const f64 v = keel::abs(evecs[row + 3 * order[c]]);
             if (v > max_abs) {
                 max_abs = v;
                 max_row = row;
@@ -314,9 +314,9 @@ Result<Color3> illumpca_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b
         return mean_selected();
     }
 
-    const f64 s0 = sqrt(max(0.0, evals[order[0]]));
-    const f64 s1 = sqrt(max(0.0, evals[order[1]]));
-    const f64 s2 = sqrt(max(0.0, evals[order[2]]));
+    const f64 s0 = keel::sqrt(max(0.0, evals[order[0]]));
+    const f64 s1 = keel::sqrt(max(0.0, evals[order[1]]));
+    const f64 s2 = keel::sqrt(max(0.0, evals[order[2]]));
     const f64 eps10 = 10.0 * Limits<f64>::kEpsilon;
     if ((s0 - s1) <= eps10 && (s0 - s2) <= eps10) {
         return mean_selected();
@@ -324,16 +324,16 @@ Result<Color3> illumpca_planar(ArrayRef<f64> r, ArrayRef<f64> g, ArrayRef<f64> b
 
     const usize col = order[0];
     return Color3{
-        abs(evecs[0 + 3 * col]),
-        abs(evecs[1 + 3 * col]),
-        abs(evecs[2 + 3 * col]),
+        keel::abs(evecs[0 + 3 * col]),
+        keel::abs(evecs[1 + 3 * col]),
+        keel::abs(evecs[2 + 3 * col]),
     };
 }
 
 f64 delta_e_94(Color3 lab1, Color3 lab2, f64 kL, f64 kC, f64 kH, f64 K1, f64 K2) noexcept {
     const f64 dL = lab1.c0 - lab2.c0;
-    const f64 c1s = sqrt(lab1.c1 * lab1.c1 + lab1.c2 * lab1.c2);
-    const f64 c2s = sqrt(lab2.c1 * lab2.c1 + lab2.c2 * lab2.c2);
+    const f64 c1s = keel::sqrt(lab1.c1 * lab1.c1 + lab1.c2 * lab1.c2);
+    const f64 c2s = keel::sqrt(lab2.c1 * lab2.c1 + lab2.c2 * lab2.c2);
     const f64 dCab = c1s - c2s;
     const f64 da = lab1.c1 - lab2.c1;
     const f64 db = lab1.c2 - lab2.c2;
@@ -344,7 +344,7 @@ f64 delta_e_94(Color3 lab1, Color3 lab2, f64 kL, f64 kC, f64 kH, f64 K1, f64 K2)
     const f64 tL = dL / (kL * sL);
     const f64 tC = dCab / (kC * sC);
     const f64 t_inside = tL * tL + tC * tC + dHab_sq / ((kH * sH) * (kH * sH));
-    return sqrt(max(0.0, t_inside));
+    return keel::sqrt(max(0.0, t_inside));
 }
 
 f64 delta_e_2000(Color3 lab1, Color3 lab2, f64 kL, f64 kC, f64 kH, f64 K1, f64 K2) noexcept {
@@ -356,15 +356,15 @@ f64 delta_e_2000(Color3 lab1, Color3 lab2, f64 kL, f64 kC, f64 kH, f64 K1, f64 K
     const f64 a2_in = lab2.c1;
     const f64 b2 = lab2.c2;
 
-    const f64 c1 = sqrt(a1_in * a1_in + b1 * b1);
-    const f64 c2 = sqrt(a2_in * a2_in + b2 * b2);
+    const f64 c1 = keel::sqrt(a1_in * a1_in + b1 * b1);
+    const f64 c2 = keel::sqrt(a2_in * a2_in + b2 * b2);
     const f64 cbar = 0.5 * (c1 + c2);
-    const f64 cbar7 = pow(cbar, 7.0);
-    const f64 g_factor = 0.5 * (1.0 - sqrt(cbar7 / (cbar7 + 6103515625.0)));
+    const f64 cbar7 = keel::pow(cbar, 7.0);
+    const f64 g_factor = 0.5 * (1.0 - keel::sqrt(cbar7 / (cbar7 + 6103515625.0)));
     const f64 a1 = (1.0 + g_factor) * a1_in;
     const f64 a2 = (1.0 + g_factor) * a2_in;
-    const f64 c1d = sqrt(a1 * a1 + b1 * b1);
-    const f64 c2d = sqrt(a2 * a2 + b2 * b2);
+    const f64 c1d = keel::sqrt(a1 * a1 + b1 * b1);
+    const f64 c2d = keel::sqrt(a2 * a2 + b2 * b2);
 
     const f64 h1 = wrap_hue_rad(a1, b1);
     const f64 h2 = wrap_hue_rad(a2, b2);
@@ -378,7 +378,7 @@ f64 delta_e_2000(Color3 lab1, Color3 lab2, f64 kL, f64 kC, f64 kH, f64 K1, f64 K
         else if (hsub < -kPi) dh = hsub + kTau;
         else dh = hsub;
     }
-    const f64 dH = 2.0 * sqrt(c1d * c2d) * sin(dh / 2.0);
+    const f64 dH = 2.0 * keel::sqrt(c1d * c2d) * keel::sin(dh / 2.0);
 
     const f64 lbar = 0.5 * (l1 + l2);
     const f64 cdbar = 0.5 * (c1d + c2d);
@@ -388,30 +388,30 @@ f64 delta_e_2000(Color3 lab1, Color3 lab2, f64 kL, f64 kC, f64 kH, f64 K1, f64 K
     } else {
         const f64 hsub = h2 - h1;
         const f64 hadd = h1 + h2;
-        if (abs(hsub) <= kPi) hbar = hadd / 2.0;
+        if (keel::abs(hsub) <= kPi) hbar = hadd / 2.0;
         else if (hadd < kTau) hbar = (hadd + kTau) / 2.0;
         else hbar = (hadd - kTau) / 2.0;
     }
 
-    const f64 t_factor = 1.0 - 0.17 * cos(hbar - 30.0 * kDeg2Rad) +
-                         0.24 * cos(2.0 * hbar) +
-                         0.32 * cos(3.0 * hbar + 6.0 * kDeg2Rad) -
-                         0.20 * cos(4.0 * hbar - 63.0 * kDeg2Rad);
+    const f64 t_factor = 1.0 - 0.17 * keel::cos(hbar - 30.0 * kDeg2Rad) +
+                         0.24 * keel::cos(2.0 * hbar) +
+                         0.32 * keel::cos(3.0 * hbar + 6.0 * kDeg2Rad) -
+                         0.20 * keel::cos(4.0 * hbar - 63.0 * kDeg2Rad);
     const f64 dtheta_arg = (hbar - 275.0 * kDeg2Rad) / (25.0 * kDeg2Rad);
-    const f64 dtheta = 30.0 * kDeg2Rad * exp(-dtheta_arg * dtheta_arg);
-    const f64 cdbar7 = pow(cdbar, 7.0);
-    const f64 rC = 2.0 * sqrt(cdbar7 / (cdbar7 + 6103515625.0));
+    const f64 dtheta = 30.0 * kDeg2Rad * keel::exp(-dtheta_arg * dtheta_arg);
+    const f64 cdbar7 = keel::pow(cdbar, 7.0);
+    const f64 rC = 2.0 * keel::sqrt(cdbar7 / (cdbar7 + 6103515625.0));
     const f64 lbar_d = lbar - 50.0;
-    const f64 sL = 1.0 + (K2 * lbar_d * lbar_d) / sqrt(20.0 + lbar_d * lbar_d);
+    const f64 sL = 1.0 + (K2 * lbar_d * lbar_d) / keel::sqrt(20.0 + lbar_d * lbar_d);
     const f64 sC = 1.0 + K1 * cdbar;
     const f64 sH = 1.0 + K2 * cdbar * t_factor;
-    const f64 rT = -sin(2.0 * dtheta) * rC;
+    const f64 rT = -keel::sin(2.0 * dtheta) * rC;
 
     const f64 tL = dL / (kL * sL);
     const f64 tC = dC / (kC * sC);
     const f64 tH = dH / (kH * sH);
     const f64 inside = tL * tL + tC * tC + tH * tH + rT * tC * tH;
-    return sqrt(max(0.0, inside));
+    return keel::sqrt(max(0.0, inside));
 }
 
 Error colordiff_lab_planar(ArrayRef<f64> l1, ArrayRef<f64> a1, ArrayRef<f64> b1,
