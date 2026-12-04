@@ -260,9 +260,11 @@ template <typename Img, typename T>
     out.channels = as<u16>(ch);
     out.sample_type = static_cast<decltype(out.sample_type)>(as<u8>(sample_type));
     out.pixels = Array<u8>(in_planar.size() * bps, u8{0}, alloc);
-    KEEL_TRY(planar_to_interleaved(
-        in_planar, 0u, sample_type, normalized_integers,
-        MutByteRef(out.pixels.data(), out.pixels.size())));
+    if (const Error err = planar_to_interleaved(in_planar, 0u, sample_type, normalized_integers,
+                                                MutByteRef(out.pixels.data(), out.pixels.size()));
+        !err.is_ok()) [[unlikely]] {
+        return err;
+    }
     return out;
 }
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(stem_image VERSION 1.3.0 LANGUAGES CXX)
+project(stem_image VERSION 1.3.1 LANGUAGES CXX)
 
 option(STEM_IMAGE_WITH_HIGHWAY "Enable Google Highway SIMD acceleration in stem_image" ON)
 option(STEM_IMAGE_NO_EXCEPTIONS_RTTI "Compile stem_image without C++ exceptions and RTTI" OFF)
@@ -22,7 +22,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        4d7151744f7963edfaf5bb50a701efac344f769e
+        GIT_TAG        d4b655bf701393f2c079b99e891b10a01229cca9
     )
     FetchContent_MakeAvailable(keel)
 endif()
